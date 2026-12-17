@@ -3,7 +3,6 @@ import { useState, useEffect, useRef } from "react";
 import {
   UserRound,
   ShoppingBag,
-  Search,
   MapPin,
   Plus,
   Minus,
@@ -14,51 +13,28 @@ import {
   ArrowRight,
   X,
   ChevronRight,
-  Clock,
 } from "lucide-react";
+import { request, sendOnce } from "./api";
 import Dexie from "dexie";
 import { Shop, type Account } from "./shop";
 import { Profile } from "./profile";
 import { OrdersView } from "./orders-view";
-import { Landscape, Pack } from "./art";
+import { Catalog } from "./catalog";
+import { Landscape } from "./art";
 import {
   amount,
   BANYUWANGI_DISTRICTS,
   calcShippingFee,
   unitPrice,
-  type Order,
   type Product,
 } from "./types";
 
 type Cart = Record<string, number>;
 
-async function request(path: string, body?: unknown, key?: string) {
-  const res = await fetch("/api/v1/" + path, {
-    cache: "no-store",
-    ...(body
-      ? {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-pilot": "local",
-            "idempotency-key": key ?? "",
-          },
-          body: JSON.stringify(body),
-        }
-      : {}),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || "Coba lagi nanti");
-  return data;
-}
-
 export default function Home() {
   const [account, setAccount] = useState<Account>({});
-  const [products, setProducts] = useState<Product[]>([]),
-    [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [mode, setMode] = useState("Pasar"),
-    [query, setQuery] = useState(""),
-    [category, setCategory] = useState("Semua"),
     [lite, setLite] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Cart>>({}),
     [cash, setCash] = useState(""),
@@ -77,68 +53,127 @@ export default function Home() {
   const pos = mode === "Kasir",
     cart = drafts[mode] || {};
 
+  const pending = useRef<AbortController | null>(null);
+  const [syncing, setSyncing] = useState(true);
+  const [syncError, setSyncError] = useState("");
+  const [cacheError, setCacheError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const cacheFailed = () =>
+    setCacheError(
+      "Draf tidak tersimpan di perangkat ini. Biarkan halaman tetap terbuka.",
+    );
+
   async function refresh() {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
+    setSyncing(true);
     try {
-      const a = await request("session", {});
+      const a = await request<Account>("session", {}, undefined, signal);
+      if (signal.aborted) return;
       setAccount(a);
-      await db.current?.table("cache").put(
-        {
-          name: a.name,
-          role: a.role,
-          store_id: a.store_id,
-          license_deadline: a.license_deadline,
-        },
-        "store",
+      const p = await request<Product[]>(
+        "catalog",
+        undefined,
+        undefined,
+        signal,
       );
-      const [p, o] = await Promise.all([request("catalog"), request("orders")]);
+      if (signal.aborted) return;
       setProducts(p);
-      setOrders(o);
       setOnline(true);
-      await db.current?.table("cache").put(p, "products");
-    } catch {
+      setRevision((v) => v + 1);
+      setSyncError("");
+      void db.current
+        ?.table("cache")
+        .bulkPut(
+          [
+            {
+              name: a.name,
+              role: a.role,
+              store_id: a.store_id,
+              license_deadline: a.license_deadline,
+            },
+            p,
+          ],
+          ["store", "products"],
+        )
+        .catch(cacheFailed);
+    } catch (e) {
+      if (signal.aborted) return;
       setOnline(false);
+      setSyncError(
+        navigator.onLine && e instanceof Error
+          ? e.message
+          : "Koneksi terputus. Draf bisa dilanjutkan setelah tersambung.",
+      );
+    } finally {
+      if (!signal.aborted) {
+        setReady(true);
+        setSyncing(false);
+        pending.current = null;
+      }
     }
   }
 
   useEffect(() => {
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator)
-      void navigator.serviceWorker.register("/sw.js");
+      void navigator.serviceWorker
+        .register("/sw.js")
+        .catch(() =>
+          setCacheError("Halaman belum bisa dibuka ulang saat offline."),
+        );
     const local = new Dexie("pasarloka-1");
     local.version(1).stores({ cache: "" });
     db.current = local;
     let alive = true;
-    void local
-      .table("cache")
-      .bulkGet(["products", "drafts", "lite", "store"])
-      .then(([p, d, l, a]) => {
-        setAccount(a ?? {});
+    async function initialize() {
+      try {
+        const [p, d, l, a] = await local
+          .table("cache")
+          .bulkGet(["products", "drafts", "lite", "store"]);
         if (!alive) return;
+        setAccount(a ?? {});
         setProducts(p ?? []);
         setDrafts(d ?? {});
         setLite(!!l);
-        setReady(true);
-        void refresh();
-      })
-      .catch(() =>
-        notice("Penyimpanan lokal tidak tersedia. Aktifkan IndexedDB."),
+        if (p?.length) setReady(true);
+      } catch {
+        if (!alive) return;
+        db.current = null;
+        cacheFailed();
+      }
+      if (alive) await refresh();
+    }
+    void initialize();
+    const offline = () => {
+      pending.current?.abort();
+      pending.current = null;
+      setSyncing(false);
+      setOnline(false);
+      setReady(true);
+      setSyncError(
+        "Koneksi terputus. Draf bisa dilanjutkan setelah tersambung.",
       );
-    const offline = () => setOnline(false);
-    const timer = setInterval(refresh, 20000);
+    };
+    const timer = setInterval(() => {
+      if (navigator.onLine && !pending.current) void refresh();
+    }, 20000);
     window.addEventListener("online", refresh);
     window.addEventListener("offline", offline);
     return () => {
       alive = false;
+      pending.current?.abort();
       clearInterval(timer);
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", offline);
       local.close();
+      db.current = null;
     };
   }, []);
 
   function nav(to: string) {
     setMode(to);
-    setCategory("Semua");
-    setQuery("");
     setCash("");
     notice("");
     window.scrollTo(0, 0);
@@ -185,6 +220,10 @@ export default function Home() {
     notice("");
     chooseStore(p.store_id);
     const q = (cart[p.id] || 0) + delta;
+    if (delta > 0 && q > 999) {
+      notice("Maksimal 999 unit per produk");
+      return;
+    }
     if (delta > 0 && q > p.available) {
       notice("Jumlah melebihi stok tersedia");
       return;
@@ -221,11 +260,7 @@ export default function Home() {
               }
             : {}),
         };
-        const payload = JSON.stringify(body);
-        const key = localStorage.getItem(payload) ?? crypto.randomUUID();
-        localStorage.setItem(payload, key);
-        await request("checkout", body, key);
-        localStorage.removeItem(payload);
+        await sendOnce("checkout", account.user_id, body);
         clearStore();
         setOrderNote("");
         setDeliveryAddress("");
@@ -243,12 +278,8 @@ export default function Home() {
   }
 
   async function save(data: unknown) {
-    const payload = JSON.stringify(data);
     try {
-      const key = localStorage.getItem(payload) ?? crypto.randomUUID();
-      localStorage.setItem(payload, key);
-      await request("merchant", data, key);
-      localStorage.removeItem(payload);
+      await sendOnce("merchant", account.user_id, data);
       notice("");
       await refresh();
       return true;
@@ -274,16 +305,6 @@ export default function Home() {
     }
   }
 
-  const shown = products.filter(
-    (p) =>
-      (!pos || p.store_id === account.store_id) &&
-      (category === "Semua" || p.category === category) &&
-      [p.name, p.store, p.district]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase().trim()),
-  );
-
   function counter(p: Product) {
     return (
       <div className="counter">
@@ -300,7 +321,12 @@ export default function Home() {
           </>
         )}
         <button
-          disabled={!ready || busy || !p.available}
+          disabled={
+            !ready ||
+            busy ||
+            !p.available ||
+            cart[p.id] >= Math.min(999, p.available)
+          }
           aria-label={"Tambah " + p.name}
           onClick={() => add(p, 1)}
         >
@@ -310,6 +336,8 @@ export default function Home() {
     );
   }
 
+  const storeProducts = products.filter((p) => p.store_id === account.store_id);
+  const stockChanged = selected.some((p) => cart[p.id] > p.available);
   const courierInvalid =
     !pos && fulfillment === "COURIER" && deliveryAddress.trim().length < 5;
 
@@ -325,6 +353,7 @@ export default function Home() {
             {["Pasar", "Pesanan", "Kasir", "Akun"].map((s, i) => (
               <button
                 key={s}
+                aria-current={mode === s ? "page" : undefined}
                 className={mode === s ? "active" : ""}
                 onClick={() => nav(s)}
               >
@@ -342,10 +371,14 @@ export default function Home() {
           </nav>
           <button
             aria-pressed={lite}
+            disabled={!ready}
             className="lite"
             onClick={() => {
               setLite(!lite);
-              void db.current?.table("cache").put(!lite, "lite");
+              void db.current
+                ?.table("cache")
+                .put(!lite, "lite")
+                .catch(cacheFailed);
             }}
           >
             <Leaf />
@@ -371,13 +404,24 @@ export default function Home() {
           <small>
             {online
               ? "Pilot lokal · Pembayaran simulasi"
-              : "Offline · Draf lokal"}
+              : syncing
+                ? "Menghubungkan…"
+                : "Offline · Draf lokal"}
           </small>
         </div>
+        {cacheError && <p role="status">{cacheError}</p>}
+        {syncError && (
+          <div className="sync-warning row wrap-row" role="status">
+            {syncError}
+            <button disabled={syncing} onClick={() => void refresh()}>
+              {syncing ? "Menyambungkan…" : "Coba lagi"}
+            </button>
+          </div>
+        )}
         {message && <p role="alert">{message}</p>}
         {mode === "Akun" ? (
           <Profile
-            products={products.filter((p) => p.store_id === account.store_id)}
+            products={storeProducts}
             account={account}
             online={online}
             request={request}
@@ -388,7 +432,8 @@ export default function Home() {
           />
         ) : mode === "Pesanan" ? (
           <OrdersView
-            orders={orders}
+            key={account.user_id}
+            revision={revision}
             online={online}
             busy={busy}
             onAction={submit}
@@ -398,9 +443,7 @@ export default function Home() {
             {pos && (
               <Shop
                 account={account}
-                products={products.filter(
-                  (p) => p.store_id === account.store_id,
-                )}
+                products={storeProducts}
                 save={save}
                 orderAction={merchantOrderAction}
                 online={online}
@@ -412,9 +455,9 @@ export default function Home() {
                 <div>
                   <small>OLEH-OLEH BANYUWANGI</small>
                   <h1>
-                    Dari tanah Blambangan,
+                    Dari Blambangan,
                     <br />
-                    langsung ke tanganmu.
+                    langsung ke rumah.
                   </h1>
                   <a href="#katalog">
                     Jelajahi pasar <ArrowRight />
@@ -422,94 +465,17 @@ export default function Home() {
                 </div>
               </section>
             )}
-            <section id="katalog">
-              <div className="row toolbar">
-                <h2>{pos ? "Kasir toko" : "Pasar pilihan"}</h2>
-                <label>
-                  <Search />
-                  <input
-                    type="search"
-                    placeholder="Cari produk, toko, kecamatan"
-                    aria-label="Cari produk"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="chips">
-                {["Semua", "Hasil bumi", "Camilan", "Minuman"].map((c) => (
-                  <button
-                    key={c}
-                    aria-pressed={c === category}
-                    onClick={() => setCategory(c)}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-              <div className="grid">
-                {shown.map((p) => (
-                  <article key={p.id} className="product">
-                    {!lite &&
-                      (p.photo ? (
-                        <img
-                          className="pack"
-                          loading="lazy"
-                          width="840"
-                          height="585"
-                          style={{ height: "auto" }}
-                          src={"/api/v1/photos/" + p.photo}
-                          alt={p.name}
-                        />
-                      ) : p.id <= 8 ? (
-                        <Pack id={p.id} />
-                      ) : (
-                        <div className="newproduct">
-                          <Store size={52} />
-                        </div>
-                      ))}
-                    <div className="info">
-                      <div className="row wrap-row">
-                        <small>
-                          {p.store} · {p.district}
-                        </small>
-                        {(p.preorder_days ?? 0) > 0 && (
-                          <span className="po-badge">
-                            <Clock size={12} /> PO {p.preorder_days}h
-                          </span>
-                        )}
-                      </div>
-                      <h3>{p.name}</h3>
-                      {p.license_deadline && (
-                        <small>
-                          Dalam Proses Legalisasi
-                          <br />
-                        </small>
-                      )}
-                      <small>
-                        {p.unit} · Stok {p.available}
-                      </small>
-                      <div className="row">
-                        <strong>{amount(unitPrice(p, cart[p.id] || 1))}</strong>
-                        {counter(p)}
-                      </div>
-                      <small>
-                        Grosir {p.bulk_min}+ · {amount(p.bulk_price)}
-                      </small>
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {!shown.length && (
-                <p>
-                  {products.length
-                    ? "Produk tidak ditemukan."
-                    : ready
-                      ? "Katalog belum tersedia. Periksa koneksi."
-                      : "Memuat pasar…"}
-                </p>
-              )}
-            </section>
+            {(!pos || account.store_id) && (
+              <Catalog
+                key={mode}
+                products={pos ? storeProducts : products}
+                pos={pos}
+                ready={ready}
+                lite={lite}
+                cart={cart}
+                counter={counter}
+              />
+            )}
             {count > 0 && (
               <button
                 className="float primary"
@@ -523,10 +489,21 @@ export default function Home() {
           </>
         )}
       </main>
-      <dialog ref={dialog} onClose={() => notice("")}>
+      <dialog
+        aria-labelledby="cart-heading"
+        ref={dialog}
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClose={() => notice("")}
+      >
         <div className="row">
-          <h2>{pos ? "Kasir tunai" : "Keranjang"}</h2>
-          <button aria-label="Tutup" onClick={() => dialog.current?.close()}>
+          <h2 id="cart-heading">{pos ? "Kasir tunai" : "Keranjang"}</h2>
+          <button
+            disabled={busy}
+            aria-label="Tutup"
+            onClick={() => dialog.current?.close()}
+          >
             <X />
           </button>
         </div>
@@ -569,6 +546,7 @@ export default function Home() {
                   <br />
                   <small>
                     {cart[p.id]} × {amount(unitPrice(p, cart[p.id]))}
+                    {cart[p.id] > p.available && " · Tersedia " + p.available}
                   </small>
                 </div>
                 {counter(p)}
@@ -576,7 +554,7 @@ export default function Home() {
             ))}
 
             {!pos && (
-              <div className="checkout-opts">
+              <fieldset className="checkout-opts" disabled={busy}>
                 <label>
                   Pengiriman
                   <select
@@ -612,7 +590,7 @@ export default function Home() {
                         aria-label="Alamat pengantaran"
                         type="text"
                         maxLength={180}
-                        placeholder="Jalan / Dusun / RT RW / Patokan"
+                        placeholder="Jalan, dusun, RT/RW"
                         value={deliveryAddress}
                         onChange={(e) => setDeliveryAddress(e.target.value)}
                       />
@@ -638,14 +616,27 @@ export default function Home() {
                     aria-label="Catatan pesanan"
                     type="text"
                     maxLength={160}
-                    placeholder="Opsional (titip pesan / jam ambil)"
+                    placeholder="Opsional, misalnya jam ambil"
                     value={orderNote}
                     onChange={(e) => setOrderNote(e.target.value)}
                   />
                 </label>
-              </div>
+              </fieldset>
             )}
 
+            {courierInvalid && (
+              <small role="status">
+                Isi alamat pengantaran minimal 5 karakter.
+              </small>
+            )}
+            {stockChanged && (
+              <p role="alert">
+                Stok berubah. Kurangi jumlah produk yang melebihi stok.
+              </p>
+            )}
+            {selected.length > 50 && (
+              <p role="alert">Maksimal 50 jenis produk per pesanan.</p>
+            )}
             {shipping > 0 && (
               <div className="row">
                 <small>Ongkir kurir lokal</small>
@@ -702,15 +693,20 @@ export default function Home() {
                 busy ||
                 !online ||
                 courierInvalid ||
-                (pos && Number(cash) < total)
+                stockChanged ||
+                selected.length > 50 ||
+                (pos &&
+                  (!Number.isSafeInteger(Number(cash)) || Number(cash) < total))
               }
               onClick={() => submit()}
             >
-              {!online
-                ? "Menunggu koneksi"
-                : pos
-                  ? "Catat penjualan"
-                  : "Buat pesanan"}
+              {busy
+                ? "Memproses…"
+                : !online
+                  ? "Menunggu koneksi"
+                  : pos
+                    ? "Catat penjualan"
+                    : "Buat pesanan"}
             </button>
             <button disabled={busy} onClick={() => clearStore()}>
               Kosongkan toko ini

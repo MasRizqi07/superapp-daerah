@@ -12,6 +12,7 @@
     "format": "prettier --write apps packages scripts tests",
     "restore:test": "node --env-file=.env scripts/test.mjs --restore",
     "bench": "node --env-file=.env scripts/test.mjs --bench",
+    "e2e:responsive": "node --env-file=.env scripts/test.mjs --browser --responsive",
     "e2e": "node --env-file=.env scripts/test.mjs --browser",
     "preview": "node scripts/preview.mjs",
     "lint": "eslint apps packages scripts tests && prettier --check apps packages scripts tests"

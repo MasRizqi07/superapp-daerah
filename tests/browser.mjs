@@ -12,7 +12,8 @@ try {
   });
   const p = await ctx.newPage();
   p.setDefaultTimeout(12000);
-  p.on("pageerror", (e) => console.error(e.message));
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   await p.goto(base);
   await p.getByText("Kopi Arabika Ijen").waitFor();
@@ -41,9 +42,6 @@ try {
       )
       .fill(String(value));
   }
-  p.on("response", async (r) => {
-    if (r.status() >= 400) console.log(r.url(), r.status(), await r.text());
-  });
   await click("Tambah produk");
 
   await p.getByRole("heading", { name: "Serai Wangi" }).waitFor();
@@ -107,6 +105,7 @@ try {
   });
   assert.equal(bad.status(), 409);
   const staff = await other.newPage();
+  staff.on("pageerror", (e) => errors.push(e.message));
   const openShop = async (page) => {
     await page.goto(base);
     await page.getByText("Kopi Arabika Ijen").waitFor();
@@ -224,11 +223,16 @@ try {
   await p.getByLabel("Modal kas awal (Rp)").fill("50000");
   await click("Buka shift kasir");
   await p.getByText("Buka shift kasir berhasil").waitFor();
+  await p.getByLabel("Uang fisik dihitung (Rp)").fill("50000");
+  await click("Tutup shift kasir");
+  await p.getByText("Tutup shift kasir berhasil").waitFor();
+  await p.getByText("Riwayat 5 rekonsiliasi shift terakhir").waitFor();
   const csvRes = await ctx.request.get(api + "merchant/ledger.csv");
   assert.equal(csvRes.status(), 200);
   assert.ok((await csvRes.text()).includes("Waktu WIB"));
   assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
   await other.close();
+  assert.deepEqual(errors, []);
   console.log(
     "PASS receipt, POS shift, CSV ledger, photo and private attachment, passkey registration, logout, login, store approval, cashier approval, sale and revocation, responsive, offline draft persistence, checkout, payment, pickup, dispute, refund",
   );

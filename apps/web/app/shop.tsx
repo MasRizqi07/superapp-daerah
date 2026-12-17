@@ -35,7 +35,7 @@ export function Shop({
   function form(type: string, button: string, fields: React.ReactNode) {
     return (
       <form
-        key={type}
+        key={type === "shift_close" ? account.shift?.active?.id : type}
         onSubmit={async (e) => {
           e.preventDefault();
           if (busy) return;
@@ -129,6 +129,7 @@ export function Shop({
               "shift_close",
               "Tutup shift kasir",
               <>
+                <input type="hidden" name="shiftId" value={active.id} />
                 {field("Uang fisik dihitung (Rp)", "closingCash", 0)}
                 <label>
                   Catatan shift

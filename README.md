@@ -27,6 +27,14 @@ Setelah build Docker berhasil, jalankan `node scripts/docker-test.mjs` untuk men
 - **Manajemen Katalog, Escrow 24 Jam & Pembukuan CSV**: Pemilik toko dapat mengedit produk, mengatur hari Pre-Order, mengarsipkan/mengaktifkan SKU, memantau **Dana Tertahan (Escrow)** yang otomatis cair ke **Saldo Siap Cair (`SETTLED`)** setelah 24 jam diterima tanpa komplain, menarik saldo simulasi ke rekening toko, serta mengunduh jurnal _double-entry_ dalam format `.CSV` (`/api/v1/merchant/ledger.csv`).
 - **Akun Passkey & Panel Operator Daerah**: Menu **Akun** menyediakan pendaftaran/login passkey WebAuthn, unggah foto katalog WebP, pengajuan peninjauan toko beserta lampiran privat, grafik omzet tunai 7 hari WIB, serta panel khusus **Operator Pembina UMKM** untuk meninjau pengajuan toko, menengahi sengketa (`DISPUTED` → refund pembeli atau cair ke penjual), memantau GMV per kecamatan, dan memperpanjang masa izin OSS toko.
 
+## Katalog dan riwayat
+
+Pilih **Stok tersedia** atau urutkan harga eceran. Harga grosir berlaku sesuai jumlah di keranjang. Jika penyimpanan draf gagal, katalog tetap bisa dimuat selama terhubung. Kalau respons checkout terputus, periksa **Pesanan** dan coba ulang dengan data yang sama pada akun dan browser yang sama. Kunci percobaan ulang memakai sidik data permintaan tanpa menyimpan alamat atau tujuan pencairan sebagai nama kunci baru.
+
+Riwayat pembeli menampilkan 10 transaksi per halaman. Filter status diterapkan sebelum paginasi. `GET /api/v1/orders` tetap mengembalikan array hingga 50 transaksi secara default. Parameter opsional adalah `view` (`all`, `active`, `disputes`, `completed`), `limit` (1–50), dan `before` (UUID pesanan terakhir di halaman sebelumnya). Server memeriksa tenggat 24 jam saat menerima komplain. PIN tampil di pesanan lunas sampai serah terima dan tidak disertakan dalam struk.
+
+Antrean kasir memuat maksimal 25 pesanan lunas, dimulai dari yang paling lama. Form penutupan laci menyertakan `shiftId` agar pengiriman ulang tidak menutup shift berikutnya. Klien lama tanpa `shiftId` tetap menutup shift aktif.
+
 ## Pemberian Peran Operator
 
 Operator lokal memeriksa UUID akun yang sudah memiliki passkey di menu **Akun**, lalu menjalankan:
@@ -69,3 +77,5 @@ pnpm e2e
 pnpm bench
 pnpm restore:test
 ```
+
+Untuk regresi lintas browser, siapkan Chrome dan binary uji Playwright (`pnpm exec playwright install firefox webkit` sekali per versi), lalu jalankan `pnpm e2e:responsive` setelah build. Pengujian menggunakan database sementara dan mengukur lebar 320, 375, 430, 480, 768, 1024, dan 1440 piksel. Uji Chrome utama tetap diperlukan untuk draf offline dan passkey virtual.

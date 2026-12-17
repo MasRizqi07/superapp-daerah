@@ -104,6 +104,7 @@ const schema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("shift_close"),
+    shiftId: z.uuid().optional(),
     closingCash: z.int().min(0).max(1000000000),
     note: z.string().trim().max(160).optional(),
   }),
@@ -189,7 +190,7 @@ export async function manage(user: string, key: string, body: unknown) {
         ).rows[0];
         if (active) throw new Conflict("Masih ada shift kasir yang aktif");
         await db.query(
-          "INSERT INTO pos_shifts(id,store_id,opened_by,opening_cash,note) VALUES($1,$2,$3,$4,$5)",
+          "INSERT INTO pos_shifts(id,store_id,opened_by,opening_cash,note,opened_at) VALUES($1,$2,$3,$4,$5,clock_timestamp())",
           [
             key,
             member.store_id,
@@ -211,17 +212,29 @@ export async function manage(user: string, key: string, body: unknown) {
 
       const active = (
         await db.query(
-          "SELECT * FROM pos_shifts WHERE store_id=$1 AND closed_at IS NULL FOR UPDATE",
-          [member.store_id],
+          "SELECT * FROM pos_shifts WHERE store_id=$1 AND CASE WHEN $2::uuid IS NULL THEN closed_at IS NULL ELSE id=$2 END FOR UPDATE",
+          [member.store_id, data.shiftId ?? null],
         )
       ).rows[0];
       if (!active)
-        throw new Conflict("Tidak ada shift kasir yang sedang dibuka");
+        throw new Conflict("Shift tidak aktif. Periksa kembali shift kasir.");
+      if (active.closed_at) {
+        if (
+          active.closed_by !== user ||
+          Number(active.closing_cash_counted) !== data.closingCash
+        )
+          throw new Conflict("Shift ini sudah ditutup. Periksa riwayat kasir.");
+        return {
+          id: active.id,
+          expectedCash: Number(active.expected_cash),
+          variance: Number(active.variance),
+        };
+      }
       const cashSales = Number(
         (
           await db.query(
-            "SELECT coalesce(sum(total),0) s FROM orders WHERE store_id=$1 AND status='CASH' AND created_at>=$2",
-            [member.store_id, active.opened_at],
+            "SELECT coalesce(sum(total),0) s FROM orders WHERE store_id=$1 AND status='CASH' AND created_at>=(SELECT opened_at FROM pos_shifts WHERE id=$2)",
+            [member.store_id, active.id],
           )
         ).rows[0].s,
       );
@@ -237,7 +250,7 @@ export async function manage(user: string, key: string, body: unknown) {
                expected_cash=$4,
                variance=$5,
                note=$6,
-               closed_at=now()
+               closed_at=clock_timestamp()
          WHERE id=$1`,
         [
           active.id,
@@ -399,11 +412,22 @@ export async function manage(user: string, key: string, body: unknown) {
       ]);
       const existing = (
         await db.query(
-          "SELECT id,amount FROM store_payouts WHERE id=$1 AND store_id=$2",
-          [key, member.store_id],
+          "SELECT store_id,requested_by,amount,destination FROM store_payouts WHERE id=$1",
+          [key],
         )
       ).rows[0];
-      if (existing) return existing;
+      if (existing) {
+        if (
+          existing.store_id !== member.store_id ||
+          existing.requested_by !== user ||
+          Number(existing.amount) !== data.amount ||
+          existing.destination !== data.destination
+        )
+          throw new Conflict(
+            "Kunci pencairan sudah dipakai untuk permintaan berbeda",
+          );
+        return { id: key, amount: data.amount };
+      }
       const settledTotal = Number(
         (
           await db.query(
@@ -472,7 +496,7 @@ export async function manage(user: string, key: string, body: unknown) {
   });
 }
 
-export async function cashierSummary(store: number) {
+async function registerSummary(store: number, cashier: boolean) {
   const openShiftRow = (
     await pool.query(
       `SELECT sh.id,sh.opening_cash,sh.note,sh.opened_at,
@@ -499,61 +523,33 @@ export async function cashierSummary(store: number) {
         o.delivery_address,o.customer_note,o.payment_method,o.dispute_reason,o.resolution_note,
         o.created_at,o.delivered_at,o.settled_at,
         (o.delivered_at IS NOT NULL AND o.delivered_at<=now()-interval '24 hours') AS settle_ready,
-        string_agg(i.name||' × '||i.quantity,', ' ORDER BY i.product_id) AS detail
+        i.detail
        FROM orders o
-       JOIN order_items i ON o.id=i.order_id
-       WHERE o.store_id=$1 AND o.channel='ONLINE'
-       GROUP BY o.id
-       ORDER BY o.created_at DESC
+       JOIN LATERAL (
+         SELECT string_agg(name||' × '||quantity,', ' ORDER BY product_id) AS detail
+         FROM order_items WHERE order_id=o.id
+       ) i ON true
+       WHERE o.store_id=$1 AND o.channel='ONLINE' AND (NOT $2::boolean OR o.status='PAID')
+       ORDER BY (o.status IN ('PAID','DISPUTED')) DESC,
+         CASE WHEN o.status IN ('PAID','DISPUTED') THEN o.created_at END ASC,
+         o.created_at DESC, o.id DESC
        LIMIT 25`,
-      [store],
+      [store, cashier],
     )
   ).rows;
 
   return {
     shift: { active: openShiftRow ?? null, history: shiftHistory },
-    incomingOrders: incomingOrders.filter((o) => o.status === "PAID"),
+    incomingOrders,
   };
 }
 
+export function cashierSummary(store: number) {
+  return registerSummary(store, true);
+}
+
 export async function summary(store: number) {
-  const openShiftRow = (
-    await pool.query(
-      `SELECT sh.id,sh.opening_cash,sh.note,sh.opened_at,
-        coalesce((SELECT sum(o.total) FROM orders o WHERE o.store_id=sh.store_id AND o.status='CASH' AND o.created_at>=sh.opened_at),0) AS cash_sales
-       FROM pos_shifts sh
-       WHERE sh.store_id=$1 AND sh.closed_at IS NULL`,
-      [store],
-    )
-  ).rows[0];
-
-  const shiftHistory = (
-    await pool.query(
-      `SELECT id,opening_cash,closing_cash_counted,expected_cash,variance,note,opened_at,closed_at
-       FROM pos_shifts
-       WHERE store_id=$1 AND closed_at IS NOT NULL
-       ORDER BY closed_at DESC LIMIT 5`,
-      [store],
-    )
-  ).rows;
-
-  const incomingOrders = (
-    await pool.query(
-      `SELECT o.id,o.status,o.total,o.shipping_fee,o.fulfillment,o.delivery_district,
-        o.delivery_address,o.customer_note,o.payment_method,o.dispute_reason,o.resolution_note,
-        o.created_at,o.delivered_at,o.settled_at,
-        (o.delivered_at IS NOT NULL AND o.delivered_at<=now()-interval '24 hours') AS settle_ready,
-        string_agg(i.name||' × '||i.quantity,', ' ORDER BY i.product_id) AS detail
-       FROM orders o
-       JOIN order_items i ON o.id=i.order_id
-       WHERE o.store_id=$1 AND o.channel='ONLINE'
-       GROUP BY o.id
-       ORDER BY o.created_at DESC
-       LIMIT 25`,
-      [store],
-    )
-  ).rows;
-
+  const register = await registerSummary(store, false);
   const totals = (
     await pool.query(
       `SELECT
@@ -629,8 +625,7 @@ export async function summary(store: number) {
     sales,
     staff,
     storeProducts,
-    incomingOrders,
-    shift: { active: openShiftRow ?? null, history: shiftHistory },
+    ...register,
     wallet: {
       settledTotal: String(totals.settled_total),
       paidOut: String(paidOut),

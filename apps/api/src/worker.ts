@@ -1,4 +1,4 @@
-import { dispatch, pool } from "../../../packages/modules/commerce";
+import { runWorkerCycle, pool } from "../../../packages/modules/commerce";
 import { createClient } from "redis";
 import { setTimeout as pause } from "node:timers/promises";
 
@@ -15,11 +15,7 @@ async function main() {
   });
   while (!stopping) {
     try {
-      await dispatch();
-      await pool.query("DELETE FROM challenges WHERE expires_at<=now()");
-      await pool.query(
-        "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at<=now() LIMIT 100)",
-      );
+      await runWorkerCycle();
       await redis.set("pilot:dispatch", Date.now().toString(), { EX: 45 });
     } catch {
       console.error("Siklus worker gagal");

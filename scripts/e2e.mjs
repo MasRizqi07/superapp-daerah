@@ -44,6 +44,8 @@ try {
   );
   if (process.argv.includes("--bench"))
     await import("../tests/catalog-bench.mjs");
+  else if (process.argv.includes("--responsive"))
+    await import("../tests/responsive.mjs");
   else await import("../tests/browser.mjs");
 } finally {
   for (const child of children.reverse()) {

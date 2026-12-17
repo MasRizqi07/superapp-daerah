@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { shippingFee } from "./delivery";
 
 if (
   process.env.PILOT_LOCAL !== "1" ||
@@ -16,39 +17,12 @@ export const pool = new Pool({
 
 export class Conflict extends Error {}
 
-export const BANYUWANGI_DISTRICTS = [
-  "Banyuwangi",
-  "Licin",
-  "Rogojampi",
-  "Glagah",
-  "Giri",
-  "Kabat",
-  "Singojuruh",
-  "Songgon",
-  "Kalipuro",
-  "Genteng",
-  "Muncar",
-  "Cluring",
-  "Srono",
-  "Gambiran",
-  "Glenmore",
-  "Kalibaru",
-  "Wongsorejo",
-  "Blimbingsari",
-] as const;
+export { BANYUWANGI_DISTRICTS, shippingFee } from "./delivery";
 
-export function shippingFee(
-  storeDistrict: string,
-  fulfillment: "PICKUP" | "COURIER" = "PICKUP",
-  deliveryDistrict?: string,
-): number {
-  if (fulfillment !== "COURIER") return 0;
-  const from = storeDistrict.trim().toLowerCase();
-  const to = (deliveryDistrict ?? "").trim().toLowerCase();
-  return from && to && from === to ? 8000 : 14000;
-}
-
-const item = z.object({ id: z.int().positive(), qty: z.int().min(1).max(999) });
+const item = z.object({
+  id: z.int().positive().max(2147483647),
+  qty: z.int().min(1).max(999),
+});
 
 export const checkout = z.object({
   channel: z.enum(["ONLINE", "POS"]),
@@ -265,10 +239,10 @@ export function createOrder(
     await db.query(
       `INSERT INTO orders(
         id,store_id,channel,fingerprint,total,status,user_id,expires_at,
-        fulfillment,shipping_fee,delivery_district,delivery_address,customer_note,payment_method,pickup_code
+        fulfillment,shipping_fee,delivery_district,delivery_address,customer_note,payment_method,pickup_code,created_at
       ) VALUES(
-        $1,$2,$3,$4,$5,$6,$7,CASE WHEN $6='PENDING' THEN now()+interval '15 minutes' END,
-        $8,$9,$10,$11,$12,$13,$14
+        $1,$2,$3,$4,$5,$6,$7,CASE WHEN $6='PENDING' THEN clock_timestamp()+interval '15 minutes' END,
+        $8,$9,$10,$11,$12,$13,$14,clock_timestamp()
       )`,
       [
         id,
@@ -329,10 +303,11 @@ export function change(
   return transaction(async (db) => {
     const order = (
       await db.query(
-        `SELECT *,
+        `WITH locked AS MATERIALIZED (SELECT * FROM orders WHERE id=$1 FOR UPDATE)
+         SELECT *,
           expires_at<=clock_timestamp() AS expired,
           delivered_at IS NOT NULL AND delivered_at<=clock_timestamp()-interval '24 hours' AS settle_ready
-         FROM orders WHERE id=$1 FOR UPDATE`,
+         FROM locked`,
         [id],
       )
     ).rows[0];
@@ -418,6 +393,9 @@ export function change(
     )
       throw new Conflict("Masa tunggu komplain 24 jam belum berakhir");
 
+    if (action === "dispute" && order.settle_ready)
+      throw new Conflict("Masa komplain 24 jam sudah berakhir");
+
     const rows = (
       await db.query(
         "SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id",
@@ -451,7 +429,7 @@ export function change(
     await db.query(
       `UPDATE orders
          SET status=$2,
-             delivered_at=CASE WHEN $2='DELIVERED' THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
+             delivered_at=CASE WHEN $2='DELIVERED' THEN COALESCE(delivered_at, clock_timestamp()) ELSE delivered_at END,
              settled_at=CASE WHEN $2='SETTLED' THEN now() ELSE settled_at END,
              dispute_reason=$3,
              resolution_note=$4
@@ -498,4 +476,12 @@ export async function dispatch() {
     } catch (e) {
       if (!(e instanceof Conflict)) throw e;
     }
+}
+
+export async function runWorkerCycle() {
+  await dispatch();
+  await pool.query("DELETE FROM challenges WHERE expires_at<=now()");
+  await pool.query(
+    "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at<=now() LIMIT 100)",
+  );
 }

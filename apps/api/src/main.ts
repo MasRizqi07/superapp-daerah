@@ -8,6 +8,7 @@ import {
   Post,
   Body,
   Param,
+  Query,
   Headers,
   Module,
   HttpException,
@@ -24,7 +25,7 @@ import {
   checkout,
   Conflict,
   createOrder,
-  dispatch,
+  runWorkerCycle,
   pool,
 } from "../../../packages/modules/commerce";
 import {
@@ -45,6 +46,10 @@ import {
   checkRateLimit,
   TooManyRequests,
 } from "../../../packages/modules/rate-limit";
+import {
+  buyerOrders,
+  historyQuery,
+} from "../../../packages/modules/order-history";
 import { createClient } from "redis";
 
 const redis =
@@ -243,30 +248,12 @@ class Api {
 
   @Get("orders")
   @Header("Cache-Control", "no-store")
-  async orders(@Headers("cookie") cookie: string) {
+  async orders(@Headers("cookie") cookie: string, @Query() raw: unknown) {
     const actor = await identity(cookie);
-    return (
-      await pool.query(
-        `SELECT o.id,o.status,o.channel,o.total,o.shipping_fee,o.fulfillment,
-          o.delivery_district,o.delivery_address,o.customer_note,o.payment_method,
-          o.dispute_reason,o.resolution_note,
-          CASE WHEN o.status IN ('PAID','DELIVERED') THEN o.pickup_code END AS pickup_code,
-          o.created_at,o.expires_at,o.delivered_at,o.settled_at,
-          s.name store,s.district,
-          t.received AS cash_received,t.change_due,
-          string_agg(i.name||' × '||i.quantity,', ' ORDER BY i.product_id) detail,
-          json_agg(json_build_object('name',i.name,'qty',i.quantity,'price',i.unit_price) ORDER BY i.product_id) items
-         FROM orders o
-         JOIN stores s ON s.id=o.store_id
-         JOIN order_items i ON o.id=i.order_id
-         LEFT JOIN pos_tenders t ON t.order_id=o.id
-         WHERE o.user_id=$1
-         GROUP BY o.id,s.name,s.district,t.received,t.change_due
-         ORDER BY o.created_at DESC
-         LIMIT 50`,
-        [actor.user_id],
-      )
-    ).rows;
+    const query = historyQuery.safeParse(raw);
+    if (!query.success)
+      throw new HttpException("Filter riwayat tidak valid", 422);
+    return buyerOrders(actor.user_id, query.data);
   }
 
   @Post("checkout")
@@ -298,10 +285,7 @@ class Api {
     const actor = await identity(cookie);
     return execute(mode, () => {
       checkRateLimit("order-action:" + actor.user_id, 80, 60_000);
-      const meta =
-        body && typeof body === "object" && Object.keys(body).length > 0
-          ? actionMeta.parse(body)
-          : undefined;
+      const meta = actionMeta.parse(body);
       return change(
         z.uuid().parse(id),
         actions.parse(action),
@@ -331,7 +315,7 @@ async function main() {
   if (redis) return;
   async function tick() {
     try {
-      await dispatch();
+      await runWorkerCycle();
     } catch {
       console.error("Dispatch gagal");
     } finally {

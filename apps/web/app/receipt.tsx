@@ -11,7 +11,12 @@ export function ReceiptDialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = setTimeout(() => setCopyStatus(""), 3000);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
 
   useEffect(() => {
     const el = ref.current;
@@ -46,22 +51,25 @@ export function ReceiptDialog({
     if (shipping > 0) lines.push(`Ongkir Kurir Lokal: ${amount(shipping)}`);
     lines.push("------------------------");
     lines.push(`TOTAL: ${amount(order.total)}`);
-    if (order.pickup_code) lines.push(`PIN Serah Terima: ${order.pickup_code}`);
     return lines.join("\n");
   }
 
   async function copySummary() {
     try {
       await navigator.clipboard.writeText(buildTextReceipt());
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      setCopyStatus("Struk disalin tanpa PIN.");
     } catch {
-      setCopied(false);
+      setCopyStatus("Gagal menyalin. Periksa izin papan klip.");
     }
   }
 
   return (
-    <dialog ref={ref} className="receipt-modal" onClose={onClose}>
+    <dialog
+      aria-label="Struk transaksi"
+      ref={ref}
+      className="receipt-modal"
+      onClose={onClose}
+    >
       <div className="row no-print">
         <h2>Struk #{refCode}</h2>
         <button aria-label="Tutup struk" onClick={onClose}>
@@ -112,13 +120,6 @@ export function ReceiptDialog({
                 {new Date(order.expires_at).toLocaleTimeString("id-ID")}
               </small>
             )}
-          </div>
-        )}
-
-        {order.pickup_code && (
-          <div className="pin-box">
-            <small>PIN Serah Terima (Tunjukkan ke Penjual / Kurir)</small>
-            <strong>{order.pickup_code}</strong>
           </div>
         )}
 
@@ -198,9 +199,12 @@ export function ReceiptDialog({
         </button>
         <button onClick={copySummary}>
           <Copy />
-          {copied ? "Struk disalin" : "Salin teks WA"}
+          Salin teks WA
         </button>
       </div>
+      <p className="no-print" role="status">
+        {copyStatus}
+      </p>
     </dialog>
   );
 }

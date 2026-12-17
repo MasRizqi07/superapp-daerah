@@ -100,7 +100,7 @@ button:disabled {
 }
 button:hover:not(:disabled),
 button.active,
-.actions button,
+.actions button:where(:not(.primary)),
 button[aria-pressed="true"] {
   background: #e4efe5;
 }
@@ -116,6 +116,7 @@ nav {
   margin-left: 5%;
 }
 .primary,
+.actions .primary,
 .hero a,
 .chips button[aria-pressed="true"] {
   background: #13583e;
@@ -145,6 +146,7 @@ p {
   line-height: 1.55;
 }
 .hero {
+  isolation: isolate;
   display: flex;
   align-items: center;
   position: relative;
@@ -215,7 +217,7 @@ input {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
 }
 article {
@@ -227,6 +229,9 @@ article {
   padding: 22px;
 }
 .product {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   padding: 0;
   margin: 0;
 }
@@ -235,10 +240,14 @@ article {
   width: 100%;
 }
 .info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   padding: 16px;
 }
 .info .row {
-  margin: 10px 0 5px;
+  flex-wrap: wrap;
+  margin: 8px 0 5px;
 }
 .info strong {
   font-size: 18px;
@@ -345,15 +354,14 @@ dialog label input {
 }
 @media (max-width: 620px) {
   .hero {
-    height: 310px;
+    height: 265px;
     align-items: start;
   }
   .hero div {
-    padding: 22px 16px;
     background: none;
   }
   .hero h1 {
-    font-size: clamp(24px, 7.5vw, 35px);
+    font-size: clamp(23px, 6.8vw, 35px);
     letter-spacing: -1px;
   }
   .hero a {
@@ -362,7 +370,7 @@ dialog label input {
     min-height: 38px;
   }
   .land {
-    height: 53%;
+    height: 56%;
     right: 0;
   }
   .brand {
@@ -409,7 +417,7 @@ dialog label input {
     padding: 10px;
   }
   .info .row {
-    flex-wrap: wrap;
+    gap: 6px;
   }
   .info small {
     font-size: 11px;
@@ -417,9 +425,6 @@ dialog label input {
   .info strong,
   h3 {
     font-size: 15px;
-  }
-  .info h3 {
-    min-height: 34px;
   }
   .actions button {
     font-size: 12px;
@@ -565,6 +570,9 @@ dialog label input {
   background: #e4efe5;
 }
 .checkout-opts {
+  min-width: 0;
+  padding: 0;
+  border: 0;
   display: grid;
   gap: 8px;
   margin: 12px 0;
@@ -619,8 +627,7 @@ dialog label input {
   padding: 10px 0;
   border-bottom: 1px dashed #cfd8d1;
 }
-.pay-box,
-.pin-box {
+.pay-box {
   display: grid;
   text-align: center;
   gap: 2px;
@@ -628,11 +635,6 @@ dialog label input {
   padding: 10px;
   border-radius: 10px;
   background: #f4f8f5;
-}
-.pin-box strong {
-  font-size: 22px;
-  letter-spacing: 3px;
-  color: #13583e;
 }
 .receipt-items {
   padding: 6px 0;
@@ -672,5 +674,279 @@ dialog label input {
     inset: 0;
     width: 100%;
     padding: 0;
+  }
+}
+
+label:has(:focus-visible) {
+  outline: 3px solid #b54d1a;
+  outline-offset: 2px;
+}
+label :focus-visible {
+  outline: none;
+}
+:focus-visible {
+  outline: 3px solid #b54d1a;
+  outline-offset: 2px;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+select {
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+dialog,
+main,
+header {
+  overflow-wrap: anywhere;
+}
+.row > div,
+.row > label,
+.row > small,
+.row > span {
+  min-width: 0;
+}
+.counter,
+.counter button,
+.row > .counter {
+  flex-shrink: 0;
+}
+img.pack {
+  height: auto;
+  aspect-ratio: 280/195;
+  object-fit: cover;
+}
+.info .row:first-child {
+  margin-top: 0;
+}
+.info .unit {
+  margin-top: auto;
+}
+.info .bulk {
+  color: #226343;
+  font-weight: 600;
+}
+.info h3 {
+  line-height: 1.28;
+}
+.filter-bar,
+.filter-controls,
+.stock-filter,
+.filter-controls label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.filter-bar {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.filter-bar .chips {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.stock-filter,
+.filter-controls label {
+  border: 1px solid #d8dfd6;
+  border-radius: 24px;
+  font-size: 14px;
+  min-height: 40px;
+  padding: 0 14px;
+  gap: 7px;
+}
+.filter-controls label {
+  background: transparent;
+  flex-wrap: nowrap;
+  color: inherit;
+}
+.filter-controls select {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: 600 14px Arial;
+  height: 36px;
+}
+.filter-summary {
+  margin: -8px 0 8px;
+}
+.filter-summary button,
+.pagination button,
+.sync-warning button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.empty-market {
+  padding: 40px 20px;
+  text-align: center;
+  background: #f0f4ec;
+  border-radius: 18px;
+}
+.empty-market svg {
+  width: 34px;
+  height: 34px;
+}
+.empty-market button {
+  margin: auto;
+}
+.skeleton {
+  border-radius: 17px;
+  aspect-ratio: 3/4;
+  background: linear-gradient(#edece4 50%, #f3f2eb 50%);
+}
+.sync-warning,
+.deadline {
+  border-radius: 12px;
+  color: #723715;
+  background: #f9ead1;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.deadline {
+  font-variant-numeric: tabular-nums;
+  width: fit-content;
+  font-size: 14px;
+}
+.pagination button {
+  padding: 0 8px;
+}
+.receipt-modal .row strong {
+  flex-shrink: 0;
+}
+.line {
+  flex-wrap: wrap;
+}
+.line > div:first-child {
+  flex: 1 1 110px;
+}
+.choices label {
+  padding-block: 10px;
+  flex-wrap: wrap;
+}
+.choices select {
+  font: inherit;
+}
+.inline-reason label,
+.inline-pin label {
+  flex-wrap: wrap;
+  padding-top: 8px;
+  gap: 4px;
+}
+.inline-reason input,
+.inline-pin input {
+  flex-basis: 100%;
+}
+@media (max-width: 850px) {
+  .filter-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .hero div {
+    padding-right: 6%;
+  }
+}
+@media (max-width: 620px) {
+  .filter-controls label,
+  .stock-filter,
+  .filter-controls select {
+    font-size: 12px;
+  }
+  .filter-controls label,
+  .stock-filter {
+    padding: 0 9px;
+    gap: 5px;
+  }
+  .filter-controls {
+    gap: 5px;
+  }
+  .filter-controls svg {
+    width: 16px;
+  }
+  .filter-bar {
+    gap: 8px;
+  }
+  .hero div {
+    padding: 20px 16px;
+  }
+  .hero h1 {
+    margin: 8px 0;
+  }
+  .toolbar {
+    margin-bottom: 12px;
+  }
+  .chips button {
+    flex: auto;
+  }
+  .filter-bar .chips {
+    width: 100%;
+  }
+  .info .bulk {
+    font-size: 11px;
+  }
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .info .row:not(:first-child) {
+    margin-top: 6px;
+  }
+  dialog {
+    padding: 16px;
+  }
+  .checkout-opts label {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 8px 12px 0;
+    font-size: 13px;
+  }
+  .checkout-opts input,
+  .checkout-opts select {
+    width: 100%;
+    text-align: left;
+    font-size: 16px;
+    flex: auto;
+  }
+  .receipt-paper {
+    padding: 10px;
+  }
+  .receipt-line {
+    flex-wrap: wrap;
+  }
+  article {
+    padding: 15px;
+  }
+}
+@media (max-width: 365px) {
+  .brand {
+    font-size: 17px;
+  }
+  .brand svg {
+    width: 20px;
+  }
+  header button {
+    padding: 0 6px;
+  }
+  .chips button {
+    padding: 0 7px;
+  }
+  .filter-controls svg {
+    display: none;
+  }
+  .context span {
+    gap: 4px;
+  }
+  .context small {
+    max-width: 96px;
+  }
+  .hero {
+    height: 240px;
+  }
+  .hero div {
+    padding: 16px 12px;
+  }
+  .hero small {
+    font-size: 10px;
   }
 }

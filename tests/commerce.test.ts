@@ -1,4 +1,10 @@
-import { ledgerCsv, manage, summary } from "../packages/modules/merchant";
+import {
+  cashierSummary,
+  ledgerCsv,
+  manage,
+  summary,
+} from "../packages/modules/merchant";
+import { buyerOrders, historyQuery } from "../packages/modules/order-history";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -6,6 +12,7 @@ import {
   createOrder as submit,
   change as transition,
   dispatch,
+  runWorkerCycle,
   pool,
   Conflict,
   transaction,
@@ -290,13 +297,39 @@ test("courier delivery, PIN handover, 24h settlement, concurrent payouts, shifts
     },
     owner,
   );
+  const shiftId = (await summary(store)).shift.active.id;
   const closedShift = await manage(owner, randomUUID(), {
     type: "shift_close",
+    shiftId,
     closingCash: 130000,
     note: "Pas",
   });
   assert.equal(closedShift.expectedCash, 130000);
   assert.equal(closedShift.variance, 0);
+  const nextShift = randomUUID();
+  await manage(owner, nextShift, { type: "shift_open", openingCash: 0 });
+  assert.deepEqual(
+    await manage(owner, randomUUID(), {
+      type: "shift_close",
+      shiftId,
+      closingCash: 130000,
+    }),
+    closedShift,
+  );
+  await assert.rejects(
+    manage(owner, randomUUID(), {
+      type: "shift_close",
+      shiftId,
+      closingCash: 150000,
+    }),
+    Conflict,
+  );
+  assert.equal((await summary(store)).shift.active.id, nextShift);
+  await manage(owner, randomUUID(), {
+    type: "shift_close",
+    shiftId: nextShift,
+    closingCash: 0,
+  });
 
   // Online courier order across districts (+14000 shipping) + merchant PIN pickup
   const courierOrder = randomUUID();
@@ -335,6 +368,7 @@ test("courier delivery, PIN handover, 24h settlement, concurrent payouts, shifts
     "UPDATE orders SET delivered_at=now()-interval '25 hours' WHERE id=$1",
     [courierOrder],
   );
+  await assert.rejects(transition(courierOrder, "dispute", buyer), /24 jam/);
   await dispatch();
   const settledRow = (
     await pool.query("SELECT status,settled_at FROM orders WHERE id=$1", [
@@ -394,5 +428,108 @@ test("courier delivery, PIN handover, 24h settlement, concurrent payouts, shifts
   await assert.rejects(
     pool.query("DELETE FROM audit_logs WHERE store_id=$1", [store]),
     /Append only/,
+  );
+});
+
+test("paid handovers stay visible behind 25 newer unpaid orders", async () => {
+  const buyer = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1)", [buyer]);
+  const buy = () =>
+    submit(
+      randomUUID(),
+      { channel: "ONLINE", items: [{ id: 2, qty: 1 }], expected: 19500 },
+      buyer,
+    );
+  const first = await buy();
+  await transition(first.id, "pay", buyer);
+  await Promise.all(Array.from({ length: 25 }, buy));
+  const queue = await cashierSummary(2);
+  assert.deepEqual(
+    queue.incomingOrders.map((o) => o.id),
+    [first.id],
+  );
+  assert.equal((await summary(2)).incomingOrders[0].id, first.id);
+  await pool.query("UPDATE orders SET created_at=now() WHERE user_id=$1", [
+    buyer,
+  ]);
+  const all = await buyerOrders(buyer, historyQuery.parse({}));
+  assert.equal(all.length, 26);
+  const page = await buyerOrders(
+    buyer,
+    historyQuery.parse({ limit: "10", view: "active" }),
+  );
+  const next = await buyerOrders(
+    buyer,
+    historyQuery.parse({ before: page.at(-1).id }),
+  );
+  assert.deepEqual([...page, ...next], all);
+  assert.deepEqual(
+    await buyerOrders(user, historyQuery.parse({ before: first.id })),
+    [],
+  );
+  assert.deepEqual(
+    await buyerOrders(buyer, historyQuery.parse({ view: "completed" })),
+    [],
+  );
+  assert.equal(historyQuery.safeParse({ limit: "51" }).success, false);
+});
+
+test("payout replays must match the original amount and destination", async () => {
+  const owner = randomUUID();
+  const key = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1)", [owner]);
+  await pool.query("INSERT INTO memberships VALUES($1,3,'OWNER')", [owner]);
+  const order = await submit(
+    randomUUID(),
+    { channel: "ONLINE", items: [{ id: 4, qty: 1 }], expected: 32000 },
+    owner,
+  );
+  await transition(order.id, "pay", owner);
+  await transition(order.id, "pickup", owner);
+  await pool.query(
+    "UPDATE orders SET delivered_at=now()-interval '25 hours' WHERE id=$1",
+    [order.id],
+  );
+  await dispatch();
+  const data = { type: "payout", amount: 10000, destination: "Rekening uji" };
+  const paid = await manage(owner, key, data);
+  await assert.rejects(
+    manage(owner, key, { ...data, amount: 20000 }),
+    Conflict,
+  );
+  await assert.rejects(
+    manage(owner, key, { ...data, destination: "Rekening lain" }),
+    Conflict,
+  );
+  assert.deepEqual(await manage(owner, key, data), paid);
+  assert.equal((await summary(3)).wallet.paidOut, "10000");
+});
+
+test("worker expires stale sessions and challenges without affecting active sessions", async () => {
+  const actor = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1)", [actor]);
+  await pool.query(
+    "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('old',$1,now()-interval '1 hour'),('fresh',$1,now()+interval '1 day')",
+    [actor],
+  );
+  await pool.query(
+    "INSERT INTO challenges VALUES('old','login','example',now()+interval '1 minute'),('fresh','login','example',now()-interval '1 minute')",
+  );
+  await runWorkerCycle();
+  assert.deepEqual(
+    (
+      await pool.query("SELECT token_hash FROM sessions WHERE user_id=$1", [
+        actor,
+      ])
+    ).rows,
+    [{ token_hash: "fresh" }],
+  );
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT 1 FROM challenges WHERE token_hash IN ('fresh','old')",
+      )
+    ).rowCount,
+    0,
   );
 });

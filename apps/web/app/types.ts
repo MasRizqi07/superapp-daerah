@@ -1,23 +1,7 @@
-export const BANYUWANGI_DISTRICTS = [
-  "Banyuwangi",
-  "Licin",
-  "Rogojampi",
-  "Glagah",
-  "Giri",
-  "Kabat",
-  "Singojuruh",
-  "Songgon",
-  "Kalipuro",
-  "Genteng",
-  "Muncar",
-  "Cluring",
-  "Srono",
-  "Gambiran",
-  "Glenmore",
-  "Kalibaru",
-  "Wongsorejo",
-  "Blimbingsari",
-] as const;
+export {
+  BANYUWANGI_DISTRICTS,
+  shippingFee as calcShippingFee,
+} from "../../../packages/modules/delivery";
 
 export type Product = {
   photo?: string;
@@ -211,17 +195,6 @@ export const amount = (n: number | string) =>
 
 export const unitPrice = (p: Product, q: number) =>
   Number(p.bulk_min && q >= p.bulk_min ? p.bulk_price : p.price);
-
-export function calcShippingFee(
-  storeDistrict: string,
-  fulfillment: "PICKUP" | "COURIER",
-  deliveryDistrict?: string,
-): number {
-  if (fulfillment !== "COURIER") return 0;
-  const from = (storeDistrict || "").trim().toLowerCase();
-  const to = (deliveryDistrict || "").trim().toLowerCase();
-  return from && to && from === to ? 8000 : 14000;
-}
 
 export const ORDER_LABELS: Record<string, string> = {
   PENDING: "Menunggu pembayaran",
