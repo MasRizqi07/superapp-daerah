@@ -1,0 +1,42 @@
+{
+  "name": "superapp-daerah",
+  "private": true,
+  "packageManager": "pnpm@12.8.1",
+  "scripts": {
+    "docker": "node scripts/docker.mjs",
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "check": "tsc --noEmit && pnpm --filter web check",
+    "db": "node --env-file=.env scripts/db.mjs",
+    "test": "node --env-file=.env scripts/test.mjs",
+    "format": "prettier --write apps packages scripts tests",
+    "restore:test": "node --env-file=.env scripts/test.mjs --restore",
+    "bench": "node --env-file=.env scripts/test.mjs --bench",
+    "e2e": "node --env-file=.env scripts/test.mjs --browser",
+    "preview": "node scripts/preview.mjs",
+    "lint": "eslint apps packages scripts tests && prettier --check apps packages scripts tests"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/pg": "^8",
+    "eslint": "^9.39.5",
+    "playwright": "^1",
+    "prettier": "^3",
+    "tsx": "^4",
+    "turbo": "^2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-fastify": "^11",
+    "@simplewebauthn/server": "^13.3.3",
+    "pg": "^8",
+    "redis": "^5.12.5",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "sharp": "0.35.6",
+    "zod": "^4"
+  }
+}

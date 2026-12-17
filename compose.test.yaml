@@ -1,0 +1,7 @@
+services:
+  api:
+    environment:
+      PILOT_TEST: "1"
+  web:
+    ports: !override
+      - "127.0.0.1:3212:3210"

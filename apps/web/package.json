@@ -1,0 +1,21 @@
+{
+  "name": "web",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3210",
+    "build": "next build --webpack",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "^13.3.0",
+    "dexie": "^4",
+    "lucide-react": "latest",
+    "next": "^16.5.2",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19"
+  }
+}

@@ -1,0 +1,39 @@
+name: pilot
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          echo 'DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres' > .env
+          echo 'PILOT_LOCAL=1' >> .env
+          mkdir -p .local
+          pnpm db
+          pnpm lint
+          pnpm check
+          pnpm test
+          pnpm build
+      - run: |
+          pnpm e2e
+          pnpm bench
+
+

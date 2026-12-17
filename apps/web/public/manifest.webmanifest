@@ -1,0 +1,15 @@
+{
+  "name": "PasarLoka Banyuwangi",
+  "short_name": "PasarLoka",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fcfbf7",
+  "theme_color": "#13583e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
