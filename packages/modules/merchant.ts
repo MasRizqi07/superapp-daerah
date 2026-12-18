@@ -6,7 +6,11 @@ export const digest = (v: string) =>
   createHash("sha256").update(v).digest("hex");
 
 export const cookieName =
-  process.env.PILOT_COMPOSE === "1" ? "pilot_docker" : "pilot";
+  process.env.PILOT_COMPOSE === "1"
+    ? "pilot_docker"
+    : process.env.PILOT_PROTOTYPE === "1"
+      ? "pilot_demo"
+      : "pilot";
 
 export function sessionHash(cookie = "") {
   const token = cookie
@@ -24,6 +28,7 @@ export async function current(cookie = "") {
   return (
     await pool.query(
       `SELECT a.user_id,a.verified,u.display_name,
+        EXISTS(SELECT 1 FROM account_factors WHERE user_id=a.user_id AND last_step IS NOT NULL) AS mfa,
         a.verified AND EXISTS(SELECT 1 FROM operators WHERE user_id=a.user_id) AS operator,
         m.role,s.id store_id,s.name,s.district,s.license_deadline,
         (SELECT json_build_object('code', left(r.id::text,8),'store',t.name,'expires',r.expires_at)
@@ -428,6 +433,17 @@ export async function manage(user: string, key: string, body: unknown) {
           );
         return { id: key, amount: data.amount };
       }
+      if (
+        (
+          await db.query(
+            "SELECT 1 FROM pilot_reconciliation WHERE store_id=$1 AND mismatch LIMIT 1",
+            [member.store_id],
+          )
+        ).rowCount
+      )
+        throw new Conflict(
+          "Jurnal belum cocok. Periksa rekonsiliasi sebelum menarik saldo.",
+        );
       const settledTotal = Number(
         (
           await db.query(
@@ -523,10 +539,13 @@ async function registerSummary(store: number, cashier: boolean) {
         o.delivery_address,o.customer_note,o.payment_method,o.dispute_reason,o.resolution_note,
         o.created_at,o.delivered_at,o.settled_at,
         (o.delivered_at IS NOT NULL AND o.delivered_at<=now()-interval '24 hours') AS settle_ready,
-        i.detail
+        i.detail,d.tracking,d.carrier
        FROM orders o
+       LEFT JOIN pilot_dispatch d ON d.order_id=o.id
        JOIN LATERAL (
-         SELECT string_agg(name||' × '||quantity,', ' ORDER BY product_id) AS detail
+         SELECT string_agg(name||' × '||quantity||
+           CASE WHEN preorder_days>0 THEN ' (pre-order '||preorder_days||' hari)' ELSE '' END,
+           ', ' ORDER BY product_id) AS detail
          FROM order_items WHERE order_id=o.id
        ) i ON true
        WHERE o.store_id=$1 AND o.channel='ONLINE' AND (NOT $2::boolean OR o.status='PAID')
@@ -550,6 +569,12 @@ export function cashierSummary(store: number) {
 
 export async function summary(store: number) {
   const register = await registerSummary(store, false);
+  const reconciliation = (
+    await pool.query(
+      "SELECT count(*)::int checked,count(*) FILTER(WHERE mismatch)::int mismatches FROM pilot_reconciliation WHERE store_id=$1",
+      [store],
+    )
+  ).rows[0];
   const totals = (
     await pool.query(
       `SELECT
@@ -627,6 +652,7 @@ export async function summary(store: number) {
     storeProducts,
     ...register,
     wallet: {
+      reconciliation,
       settledTotal: String(totals.settled_total),
       paidOut: String(paidOut),
       availablePayout: String(

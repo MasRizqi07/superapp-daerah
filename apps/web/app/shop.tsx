@@ -5,6 +5,22 @@ import { amount, ORDER_LABELS, type Account, type StoreProduct } from "./types";
 
 export type { Account } from "./types";
 
+function PreorderField({ days = 0 }: { days?: number }) {
+  return (
+    <label>
+      Pre-order online
+      <select name="preorderDays" defaultValue={days}>
+        <option value="0">Tanpa pre-order</option>
+        {Array.from({ length: 30 }, (_, i) => (
+          <option key={i} value={i + 1}>
+            {i + 1} hari
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function Shop({
   account,
   products,
@@ -18,7 +34,7 @@ export function Shop({
   orderAction: (
     orderId: string,
     action: string,
-    meta?: { pin?: string; note?: string },
+    meta?: { pin?: string; note?: string; carrier?: string },
   ) => Promise<boolean>;
   online: boolean;
 }) {
@@ -216,6 +232,43 @@ export function Shop({
               </span>
             </div>
             <p>{o.detail}</p>
+            {o.tracking ? (
+              <p>
+                Resi simulasi {o.carrier} · {o.tracking}
+              </p>
+            ) : (
+              o.fulfillment === "COURIER" &&
+              o.status === "PAID" && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (busy) return;
+                    const carrier = String(
+                      new FormData(e.currentTarget).get("carrier"),
+                    );
+                    setBusy(true);
+                    try {
+                      if (await orderAction(o.id, "ship", { carrier }))
+                        setMessage("Resi simulasi tersimpan.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <label>
+                    Kurir simulasi
+                    <select name="carrier">
+                      <option value="LOCAL">Lokal</option>
+                      <option value="NATIONAL">Nasional</option>
+                      <option value="CARGO">Kargo</option>
+                    </select>
+                  </label>
+                  <button className="primary" disabled={busy || !online}>
+                    Buat resi simulasi
+                  </button>
+                </form>
+              )
+            )}
             {o.delivery_address && (
               <small className="block-meta">
                 Antar ke: {o.delivery_address} (Kec. {o.delivery_district})
@@ -414,6 +467,12 @@ export function Shop({
 
       <details>
         <summary>Dompet escrow & pembukuan CSV</summary>
+        {account.wallet && (
+          <p>
+            Rekonsiliasi lokal · {account.wallet.reconciliation.checked} pesanan
+            online, {account.wallet.reconciliation.mismatches} selisih.
+          </p>
+        )}
         <p>
           <Wallet size={16} /> Total selesai (Settled):{" "}
           <strong>{amount(account.wallet?.settledTotal ?? 0)}</strong> · Sudah
@@ -521,16 +580,7 @@ export function Shop({
             {field("Harga grosir", "bulk", 1)}
             {field("Min. grosir", "min", 2)}
             {field("Stok awal", "stock", 0)}
-            <label>
-              Tipe ketersediaan
-              <select name="preorderDays" defaultValue="0">
-                <option value="0">Ready stock</option>
-                <option value="1">Pre-Order 1 hari</option>
-                <option value="2">Pre-Order 2 hari</option>
-                <option value="3">Pre-Order 3 hari</option>
-                <option value="7">Pre-Order 7 hari</option>
-              </select>
-            </label>
+            <PreorderField />
           </>,
         )}
         {!!products.length &&
@@ -589,19 +639,7 @@ export function Shop({
               {field("Harga satuan", "price", 1, Number(editing.price))}
               {field("Harga grosir", "bulk", 1, Number(editing.bulk_price))}
               {field("Min. grosir", "min", 2, editing.bulk_min)}
-              <label>
-                Pre-Order
-                <select
-                  name="preorderDays"
-                  defaultValue={String(editing.preorder_days || 0)}
-                >
-                  <option value="0">Ready stock</option>
-                  <option value="1">PO 1 hari</option>
-                  <option value="2">PO 2 hari</option>
-                  <option value="3">PO 3 hari</option>
-                  <option value="7">PO 7 hari</option>
-                </select>
-              </label>
+              <PreorderField days={editing.preorder_days} />
               <label>
                 Status katalog
                 <select

@@ -14,7 +14,17 @@ try {
     "CREATE TABLE IF NOT EXISTS pilot_migrations(version text PRIMARY KEY)",
   );
   await db.query("LOCK TABLE pilot_migrations IN EXCLUSIVE MODE");
-  for (const version of ["001", "002", "003", "004", "005", "006"]) {
+  for (const version of [
+    "001",
+    "002",
+    "003",
+    "004",
+    "005",
+    "006",
+    "007",
+    "008",
+    "009",
+  ]) {
     if (
       !(
         await db.query(

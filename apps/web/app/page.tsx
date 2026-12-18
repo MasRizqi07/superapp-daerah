@@ -243,7 +243,11 @@ export default function Home() {
       else {
         const body = {
           channel: pos ? "POS" : "ONLINE",
-          items: selected.map((p) => ({ id: p.id, qty: cart[p.id] })),
+          items: selected.map((p) => ({
+            id: p.id,
+            qty: cart[p.id],
+            expectedPreorderDays: pos ? undefined : (p.preorder_days ?? 0),
+          })),
           expected: total,
           cash: pos ? Number(cash) : undefined,
           ...(!pos
@@ -292,7 +296,7 @@ export default function Home() {
   async function merchantOrderAction(
     orderId: string,
     action: string,
-    meta?: { pin?: string; note?: string },
+    meta?: { pin?: string; note?: string; carrier?: string },
   ) {
     try {
       await request("orders/" + orderId + "/" + action, meta ?? {});
@@ -421,6 +425,7 @@ export default function Home() {
         {message && <p role="alert">{message}</p>}
         {mode === "Akun" ? (
           <Profile
+            key={account.user_id}
             products={storeProducts}
             account={account}
             online={online}
@@ -468,6 +473,7 @@ export default function Home() {
             {(!pos || account.store_id) && (
               <Catalog
                 key={mode}
+                online={online}
                 products={pos ? storeProducts : products}
                 pos={pos}
                 ready={ready}
@@ -547,6 +553,11 @@ export default function Home() {
                   <small>
                     {cart[p.id]} × {amount(unitPrice(p, cart[p.id]))}
                     {cart[p.id] > p.available && " · Tersedia " + p.available}
+                    {!pos && (p.preorder_days ?? 0) > 0 && (
+                      <span className="po-badge">
+                        Pre-order {p.preorder_days} hari
+                      </span>
+                    )}
                   </small>
                 </div>
                 {counter(p)}

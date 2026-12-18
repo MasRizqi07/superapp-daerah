@@ -22,6 +22,7 @@ export { BANYUWANGI_DISTRICTS, shippingFee } from "./delivery";
 const item = z.object({
   id: z.int().positive().max(2147483647),
   qty: z.int().min(1).max(999),
+  expectedPreorderDays: z.int().min(0).max(30).optional(),
 });
 
 export const checkout = z.object({
@@ -37,6 +38,8 @@ export const checkout = z.object({
 });
 
 export const actions = z.enum([
+  "decline",
+  "ship",
   "pay",
   "cancel",
   "pickup",
@@ -47,6 +50,7 @@ export const actions = z.enum([
 
 export const actionMeta = z
   .object({
+    carrier: z.enum(["LOCAL", "NATIONAL", "CARGO"]).optional(),
     pin: z
       .string()
       .trim()
@@ -194,6 +198,15 @@ export function createOrder(
       throw new Conflict("Pilih SKU yang berbeda dari satu toko");
     if (products.some((p) => p.active === false))
       throw new Conflict("Salah satu produk sedang tidak aktif");
+    if (
+      !pos &&
+      items.some(
+        (item, n) =>
+          item.expectedPreorderDays !== undefined &&
+          item.expectedPreorderDays !== products[n].preorder_days,
+      )
+    )
+      throw new Conflict("Durasi pre-order berubah. Periksa lagi keranjang.");
 
     const store = products[0].store_id;
     const storeRow = (
@@ -262,13 +275,18 @@ export function createOrder(
       ],
     );
     for (const [n, i] of items.entries()) {
-      await db.query("INSERT INTO order_items VALUES($1,$2,$3,$4,$5)", [
-        id,
-        i.id,
-        products[n].name,
-        i.qty,
-        prices[n],
-      ]);
+      await db.query(
+        `INSERT INTO order_items(order_id,product_id,name,quantity,unit_price,preorder_days)
+         VALUES($1,$2,$3,$4,$5,$6)`,
+        [
+          id,
+          i.id,
+          products[n].name,
+          i.qty,
+          prices[n],
+          pos ? 0 : products[n].preorder_days,
+        ],
+      );
       await move(db, id, i.id, status, pos ? -i.qty : 0, pos ? 0 : i.qty, 0);
     }
     if (pos)
@@ -333,6 +351,51 @@ export function change(
         ).rowCount,
       );
 
+    if (action === "ship") {
+      if (
+        !memberRole ||
+        order.fulfillment !== "COURIER" ||
+        order.status !== "PAID" ||
+        !meta?.carrier
+      )
+        throw new Conflict("Pengiriman tidak tersedia untuk pesanan ini.");
+      const result = await db.query(
+        "INSERT INTO pilot_dispatch(order_id,carrier) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        [id, meta.carrier],
+      );
+      if (!result.rowCount) {
+        if (
+          !(
+            await db.query(
+              "SELECT 1 FROM pilot_dispatch WHERE order_id=$1 AND carrier=$2",
+              [id, meta.carrier],
+            )
+          ).rowCount
+        )
+          throw new Conflict("Pesanan sudah memakai kurir lain.");
+      } else {
+        await recordAudit(
+          db,
+          user,
+          order.store_id,
+          "order.ship",
+          id,
+          meta.carrier,
+        );
+        await emit(db, id, "SHIPPED");
+      }
+      return { id, status: order.status };
+    }
+    if (action === "decline") {
+      if (!isBuyer || order.status !== "PENDING" || order.expired)
+        throw new Conflict("Pembayaran tidak tersedia.");
+      const result = await db.query(
+        "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,'DECLINED',$2) ON CONFLICT DO NOTHING",
+        [id, order.total],
+      );
+      if (result.rowCount) await emit(db, id, "DECLINED");
+      return { id, status: order.status };
+    }
     if (action === "expire") {
       if (!isSystem) throw new Conflict("Pesanan tidak ditemukan");
     } else if (
@@ -416,6 +479,12 @@ export function change(
     if (action === "release")
       await post(db, id, next, Number(order.total), "HELD", "MERCHANT_SETTLED");
 
+    if (action === "pay" || action === "refund" || action === "release")
+      await db.query(
+        "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,$2,$3)",
+        [id, next, order.total],
+      );
+
     const disputeReason =
       action === "dispute"
         ? meta?.reason || "Komplain diajukan pembeli"
@@ -480,6 +549,7 @@ export async function dispatch() {
 
 export async function runWorkerCycle() {
   await dispatch();
+  await pool.query("DELETE FROM account_factors WHERE pending_until<=now()");
   await pool.query("DELETE FROM challenges WHERE expires_at<=now()");
   await pool.query(
     "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at<=now() LIMIT 100)",

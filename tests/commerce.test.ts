@@ -5,6 +5,16 @@ import {
   summary,
 } from "../packages/modules/merchant";
 import { buyerOrders, historyQuery } from "../packages/modules/order-history";
+import {
+  factorAction,
+  verifyFactor,
+  totp,
+  recoveryUser,
+} from "../packages/modules/factors";
+import { cookieName, digest } from "../packages/modules/merchant";
+import { catalogQuery, searchCatalog } from "../packages/modules/catalog";
+import { regionalAction, regionalOverview } from "../packages/modules/regional";
+import { operatorOverview } from "../packages/modules/review";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -29,6 +39,142 @@ const input = {
   expected: 500,
 };
 after(() => pool.end());
+test("TOTP vector, verified enrollment, one-use codes and competing login", async () => {
+  assert.equal(totp(Buffer.from("12345678901234567890"), 1), "287082");
+  const actor = randomUUID(),
+    token = digest(randomUUID()),
+    cookie = cookieName + "=" + token;
+  await pool.query("INSERT INTO users(id) VALUES($1)", [actor]);
+  await pool.query("INSERT INTO passkeys VALUES($1,$2,$3,0)", [
+    randomUUID(),
+    actor,
+    Buffer.from([3]),
+  ]);
+  await pool.query(
+    "INSERT INTO sessions VALUES($1,$2,now()+interval '1 day',true)",
+    [digest(token), actor],
+  );
+  await assert.rejects(factorAction("", { action: "start" }), Conflict);
+  const setup = await factorAction(cookie, { action: "start" });
+  if (!setup.setupKey) throw Error("Missing setup key");
+  const bits = Array.from(setup.setupKey, (c) =>
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"),
+  ).join("");
+  const secret = Buffer.from(
+    (bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)),
+  );
+  const n = Math.floor(Date.now() / 30000);
+  const first = totp(secret, n - 1);
+  const result = await factorAction(cookie, {
+    action: "activate",
+    code: first,
+  });
+  assert.equal(await recoveryUser(result.recoveryCode), actor);
+  await assert.rejects(factorAction(cookie, { action: "start" }), Conflict);
+  const verify = (value: unknown) =>
+    transaction((db) => verifyFactor(db, actor, value));
+  await assert.rejects(verify(first), Conflict);
+  const outcomes = await Promise.allSettled([
+    verify(totp(secret, n)),
+    verify(totp(secret, n)),
+  ]);
+  assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 1);
+  await verify(result.recoveryCode);
+  await assert.rejects(recoveryUser(result.recoveryCode), Conflict);
+});
+
+test("catalog keyset ties, district totals and regional request ownership", async () => {
+  const owner = randomUUID(),
+    buyer = randomUUID(),
+    other = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1),($2),($3)", [
+    owner,
+    buyer,
+    other,
+  ]);
+  const store = (
+    await manage(owner, randomUUID(), {
+      type: "store",
+      name: "Kios uji",
+      district: "Kecamatan uji",
+    })
+  ).id;
+  const ids: number[] = [];
+  for (const name of ["Panen A", "Panen B", "Panen C"]) {
+    ids.push(
+      (
+        await manage(owner, randomUUID(), {
+          type: "product",
+          name,
+          category: "Hasil bumi",
+          unit: "kg",
+          price: 12000,
+          bulk: 10000,
+          min: 3,
+          stock: 10,
+          preorderDays: 4,
+        })
+      ).id,
+    );
+  }
+  for (const sort of ["asc", "desc", "default"]) {
+    const filter = {
+      q: "panen",
+      timing: "preorder",
+      stock: "1",
+      sort,
+      limit: 2,
+    };
+    const one = await searchCatalog(catalogQuery.parse(filter));
+    const two = await searchCatalog(
+      catalogQuery.parse({ ...filter, after: one.next }),
+    );
+    assert.deepEqual(
+      [...one.items, ...two.items].map((x) => x.id),
+      ids,
+    );
+    assert.equal(two.next, null);
+  }
+  assert.equal(catalogQuery.safeParse({ limit: 51 }).success, false);
+  for (const id of ids.slice(0, 2))
+    await submit(
+      randomUUID(),
+      { channel: "POS", cash: 12000, expected: 12000, items: [{ id, qty: 1 }] },
+      owner,
+    );
+  const district = (await operatorOverview()).districts.find(
+    (d) => d.district === "Kecamatan uji",
+  );
+  assert.equal(district.gmv_total, "24000");
+  assert.equal(district.active_products, 3);
+  const data = {
+    action: "create",
+    service: "JASTIP",
+    store,
+    details: "Titip belanja contoh",
+  };
+  const id = randomUUID();
+  await assert.rejects(regionalAction(buyer, id, data), Conflict);
+  await pool.query(
+    "INSERT INTO store_reviews(store_id,actor,state,note) VALUES($1,$2,'APPROVED','Uji internal')",
+    [store, other],
+  );
+  await assert.rejects(regionalAction(owner, id, data), Conflict);
+  await Promise.all([
+    regionalAction(buyer, id, data),
+    regionalAction(buyer, id, data),
+  ]);
+  assert.equal((await regionalOverview(buyer)).requests.length, 1);
+  assert.equal((await regionalOverview(other)).requests.length, 0);
+  const update = (actor: string, state: string) =>
+    regionalAction(actor, randomUUID(), { action: "update", id, state });
+  await assert.rejects(update(other, "ACCEPTED"), Conflict);
+  await assert.rejects(update(buyer, "ACCEPTED"), Conflict);
+  await update(owner, "ACCEPTED");
+  await assert.rejects(update(owner, "DONE"), Conflict);
+  await update(buyer, "DONE");
+  assert.equal((await regionalOverview(owner)).requests[0].state, "DONE");
+});
 test("Inventory, POS and financial invariants on PostgreSQL", async (t) => {
   await pool.query("INSERT INTO users(id) VALUES($1)", [user]);
   await pool.query("INSERT INTO memberships VALUES($1,1,'CASHIER')", [user]);
@@ -331,23 +477,63 @@ test("courier delivery, PIN handover, 24h settlement, concurrent payouts, shifts
     closingCash: 0,
   });
 
-  // Online courier order across districts (+14000 shipping) + merchant PIN pickup
-  const courierOrder = randomUUID();
-  await submit(
-    courierOrder,
-    {
-      channel: "ONLINE",
-      items: [{ id: prod, qty: 1 }],
-      expected: 44000,
-      fulfillment: "COURIER",
-      deliveryDistrict: "Licin",
-      deliveryAddress: "Dusun Krajan RT 02 RW 01",
-      paymentMethod: "VA",
-      note: "Titip di teras",
-    },
-    buyer,
+  const staleOrder = randomUUID();
+  await assert.rejects(
+    submit(
+      staleOrder,
+      {
+        channel: "ONLINE",
+        items: [{ id: prod, qty: 1, expectedPreorderDays: 0 }],
+        expected: 30000,
+      },
+      buyer,
+    ),
+    /Durasi pre-order berubah/,
   );
+  assert.equal(
+    (await pool.query("SELECT id FROM orders WHERE id=$1", [staleOrder]))
+      .rowCount,
+    0,
+  );
+
+  const courierOrder = randomUUID();
+  const courierInput = {
+    channel: "ONLINE" as const,
+    items: [{ id: prod, qty: 1, expectedPreorderDays: 1 }],
+    expected: 44000,
+    fulfillment: "COURIER" as const,
+    deliveryDistrict: "Licin",
+    deliveryAddress: "Dusun Krajan RT 02 RW 01",
+    paymentMethod: "VA" as const,
+    note: "Titip di teras",
+  };
+  await submit(courierOrder, courierInput, buyer);
+  await pool.query("UPDATE products SET preorder_days=3 WHERE id=$1", [prod]);
+  await submit(courierOrder, courierInput, buyer);
+  const [saved] = await buyerOrders(buyer, historyQuery.parse({}));
+  assert.equal(saved.items[0].preorder_days, 1);
+  assert.match(saved.detail, /pre-order 1 hari/);
+  assert.match(
+    (await summary(store)).incomingOrders[0].detail,
+    /pre-order 1 hari/,
+  );
+  await assert.rejects(transition(courierOrder, "decline", owner), Conflict);
+  await transition(courierOrder, "decline", buyer);
+  await transition(courierOrder, "decline", buyer);
   await transition(courierOrder, "pay", buyer);
+  await assert.rejects(
+    transition(courierOrder, "ship", buyer, { carrier: "LOCAL" }),
+    Conflict,
+  );
+  await transition(courierOrder, "ship", owner, { carrier: "CARGO" });
+  await transition(courierOrder, "ship", owner, { carrier: "CARGO" });
+  await assert.rejects(
+    transition(courierOrder, "ship", owner, { carrier: "NATIONAL" }),
+    Conflict,
+  );
+  const [shipped] = await buyerOrders(buyer, historyQuery.parse({}));
+  assert.equal(shipped.shipment.carrier, "CARGO");
+  assert.deepEqual(shipped.payments, ["DECLINED", "PAID"]);
   const pin = (
     await pool.query("SELECT pickup_code FROM orders WHERE id=$1", [
       courierOrder,
@@ -377,6 +563,7 @@ test("courier delivery, PIN handover, 24h settlement, concurrent payouts, shifts
   ).rows[0];
   assert.equal(settledRow.status, "SETTLED");
   assert.ok(settledRow.settled_at);
+  assert.equal((await summary(store)).wallet.reconciliation.mismatches, 0);
 
   // 20 concurrent payout attempts for full 44000 balance -> exactly 1 succeeds
   const payoutAttempts = await Promise.allSettled(

@@ -1,4 +1,4 @@
-const cacheName = "pasarloka-shell-5";
+const cacheName = "pasarloka-shell-6";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     (async () => {
@@ -22,6 +22,7 @@ self.addEventListener("activate", (e) =>
       self.clients.claim(),
       caches.delete("pasarloka-shell-3"),
       caches.delete("pasarloka-shell-4"),
+      caches.delete("pasarloka-shell-5"),
     ]),
   ),
 );

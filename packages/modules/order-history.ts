@@ -23,12 +23,18 @@ export async function buyerOrders(
       `SELECT o.id,o.status,o.channel,o.total,o.shipping_fee,o.fulfillment,
           o.delivery_district,o.delivery_address,o.customer_note,o.payment_method,
           o.dispute_reason,o.resolution_note,
+          (SELECT json_build_object('tracking',tracking,'carrier',carrier) FROM pilot_dispatch WHERE order_id=o.id) AS shipment,
+          (SELECT json_agg(event ORDER BY created_at,event) FROM pilot_payments WHERE order_id=o.id) AS payments,
+          (SELECT json_agg(event ORDER BY id) FROM outbox WHERE order_id=o.id AND processed_at IS NOT NULL) AS notifications,
           CASE WHEN o.status='PAID' THEN o.pickup_code END AS pickup_code,
           o.created_at,o.expires_at,o.delivered_at,o.settled_at,
           s.name store,s.district,
           t.received AS cash_received,t.change_due,
-          string_agg(i.name||' × '||i.quantity,', ' ORDER BY i.product_id) detail,
-          json_agg(json_build_object('name',i.name,'qty',i.quantity,'price',i.unit_price) ORDER BY i.product_id) items
+          string_agg(i.name||' × '||i.quantity||
+            CASE WHEN i.preorder_days>0 THEN ' (pre-order '||i.preorder_days||' hari)' ELSE '' END,
+            ', ' ORDER BY i.product_id) detail,
+          json_agg(json_build_object('name',i.name,'qty',i.quantity,'price',i.unit_price,
+            'preorder_days',i.preorder_days) ORDER BY i.product_id) items
          FROM (
            SELECT id FROM orders
            WHERE user_id=$1

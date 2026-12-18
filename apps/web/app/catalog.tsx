@@ -1,9 +1,9 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { request } from "./api";
 import {
   Search,
   Clock,
-  ArrowUpDown,
   PackageCheck,
   ShoppingBasket,
   Store,
@@ -11,7 +11,45 @@ import {
 import { Pack } from "./art";
 import { amount, unitPrice, type Product } from "./types";
 
+const pageSize = 24;
+type SearchPage = { items: Product[]; next: number | null };
+
+function useCatalogPage(params: string, enabled: boolean, products: Product[]) {
+  const [result, setResult] = useState<{
+    params: string;
+    page: SearchPage | null;
+    source: Product[];
+  }>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const page = await request<SearchPage>(
+          "catalog/search?" + params,
+          undefined,
+          undefined,
+          controller.signal,
+        );
+        if (!controller.signal.aborted)
+          setResult({ params, page, source: products });
+      } catch {
+        if (!controller.signal.aborted)
+          setResult({ params, page: null, source: products });
+      }
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, params, products]);
+  return enabled && result?.params === params && result.source === products
+    ? result.page
+    : undefined;
+}
+
 export function Catalog({
+  online,
   products,
   pos,
   ready,
@@ -19,6 +57,7 @@ export function Catalog({
   cart,
   counter,
 }: {
+  online: boolean;
   products: Product[];
   pos: boolean;
   ready: boolean;
@@ -29,49 +68,91 @@ export function Catalog({
   const [query, setQuery] = useState(""),
     [sort, setSort] = useState("default"),
     [availableOnly, setAvailableOnly] = useState(false),
+    [timing, setTiming] = useState("all"),
     [category, setCategory] = useState("Semua");
+  const [history, setHistory] = useState<number[]>([]);
   function resetFilters() {
+    setHistory([]);
     setCategory("Semua");
     setQuery("");
     setSort("default");
     setAvailableOnly(false);
+    setTiming("all");
   }
   const search = query.toLowerCase().trim();
-  const shown = products.filter(
-    (p) =>
-      (!availableOnly || p.available > 0) &&
-      (category === "Semua" || p.category === category) &&
-      [p.name, p.store, p.district].join(" ").toLowerCase().includes(search),
-  );
+  const params = new URLSearchParams({
+    q: search,
+    sort,
+    category,
+    timing,
+    stock: availableOnly ? "1" : "0",
+    limit: String(pageSize),
+  });
+  const after = history.at(-1);
+  if (after) params.set("after", String(after));
+  const remote = online && !pos && products.length > pageSize;
+  const page = useCatalogPage(params.toString(), remote, products);
+  const loading = !ready || (remote && page === undefined);
+  const local =
+    page || loading
+      ? []
+      : products.filter(
+          (p) =>
+            (!availableOnly || p.available > 0) &&
+            (timing === "all" ||
+              (timing === "preorder") === (p.preorder_days ?? 0) > 0) &&
+            (category === "Semua" || p.category === category) &&
+            [p.name, p.store, p.district]
+              .join(" ")
+              .toLowerCase()
+              .includes(search),
+        );
   if (sort !== "default") {
     const direction = sort === "asc" ? 1 : -1;
-    shown.sort(
+    local.sort(
       (a, b) => direction * (Number(a.price) - Number(b.price)) || a.id - b.id,
     );
   }
 
+  const offset = history.length * pageSize;
+  const shown = page?.items ?? local.slice(offset, offset + pageSize);
+  const next = page
+    ? page.next
+    : local.length > offset + pageSize
+      ? shown.at(-1)?.id
+      : null;
+
   return (
     <section id="katalog" aria-labelledby="catalog-title">
       <div className="row toolbar">
-        <h2 id="catalog-title">{pos ? "Kasir toko" : "Pasar pilihan"}</h2>
+        <h2 id="catalog-title" tabIndex={-1}>
+          {pos ? "Kasir toko" : "Pasar pilihan"}
+        </h2>
         <label>
-          <Search />
+          <Search aria-hidden="true" />
+          Cari produk
           <input
             type="search"
-            placeholder="Cari produk, toko, kecamatan"
-            aria-label="Cari produk"
+            maxLength={120}
+            placeholder="Nama, toko, atau kecamatan"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setHistory([]);
+              setQuery(e.target.value);
+            }}
           />
         </label>
       </div>
-      <div className="filter-bar">
+      <div className="filter-bar" onChangeCapture={() => setHistory([])}>
         <div className="chips">
           {["Semua", "Hasil bumi", "Camilan", "Minuman"].map((c) => (
             <button
               key={c}
               aria-pressed={c === category}
-              onClick={() => setCategory(c)}
+              onClick={() => {
+                setHistory([]);
+                setCategory(c);
+              }}
             >
               {c}
             </button>
@@ -81,13 +162,30 @@ export function Catalog({
           <button
             className="stock-filter"
             aria-pressed={availableOnly}
-            onClick={() => setAvailableOnly(!availableOnly)}
+            onClick={() => {
+              setHistory([]);
+              setAvailableOnly(!availableOnly);
+            }}
           >
-            <PackageCheck />
+            <PackageCheck aria-hidden="true" />
             Stok tersedia
           </button>
+          {!pos && (
+            <label>
+              Pesanan
+              <select
+                aria-label="Pesanan berdasarkan waktu persiapan"
+                value={timing}
+                onChange={(e) => setTiming(e.target.value)}
+              >
+                <option value="all">Semua</option>
+                <option value="regular">Tanpa pre-order</option>
+                <option value="preorder">Pre-order</option>
+              </select>
+            </label>
+          )}
           <label>
-            <ArrowUpDown />
+            Urutkan
             <select
               aria-label="Urutkan produk"
               value={sort}
@@ -103,15 +201,24 @@ export function Catalog({
       {ready &&
         (search ||
           category !== "Semua" ||
+          timing !== "all" ||
           availableOnly ||
           sort !== "default") && (
           <div className="row filter-summary">
-            <small role="status">{shown.length} produk ditemukan</small>
+            <small role="status">
+              {!loading && shown.length + " produk ditampilkan"}
+            </small>
             <button onClick={resetFilters}>Reset filter</button>
           </div>
         )}
-      <div className="grid" aria-busy={!ready}>
-        {!ready &&
+      {page === null && (
+        <p role="status">
+          Pencarian server gagal. Hasil memakai katalog di perangkat.
+        </p>
+      )}
+      {loading && <p role="status">Memuat katalog…</p>}
+      <div className="grid" aria-busy={loading}>
+        {loading &&
           Array.from({ length: 4 }, (_, i) => (
             <div className="skeleton" key={i} aria-hidden="true" />
           ))}
@@ -140,9 +247,10 @@ export function Catalog({
                 <small>
                   {p.store} · {p.district}
                 </small>
-                {(p.preorder_days ?? 0) > 0 && (
+                {!pos && (p.preorder_days ?? 0) > 0 && (
                   <span className="po-badge">
-                    <Clock size={12} /> PO {p.preorder_days} hari
+                    <Clock size={12} aria-hidden="true" /> Pre-order{" "}
+                    {p.preorder_days} hari
                   </span>
                 )}
               </div>
@@ -171,7 +279,30 @@ export function Catalog({
           </article>
         ))}
       </div>
-      {ready && !shown.length && (
+      {!loading && (next || history.length > 0) && (
+        <div className="row pagination wrap-row">
+          <button
+            disabled={!history.length}
+            onClick={() => {
+              setHistory(history.slice(0, -1));
+              document.getElementById("catalog-title")?.focus();
+            }}
+          >
+            Produk sebelumnya
+          </button>
+          <span role="status">Halaman {history.length + 1}</span>
+          <button
+            disabled={!next}
+            onClick={() => {
+              if (next) setHistory([...history, next]);
+              document.getElementById("catalog-title")?.focus();
+            }}
+          >
+            Produk berikutnya
+          </button>
+        </div>
+      )}
+      {!loading && !shown.length && (
         <div className="empty-market">
           <ShoppingBasket aria-hidden="true" />
           <h3>

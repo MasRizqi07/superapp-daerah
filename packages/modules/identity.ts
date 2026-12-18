@@ -10,18 +10,30 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Conflict, transaction, pool } from "./commerce";
 import { digest, sessionHash } from "./merchant";
+import { recoveryUser, verifyFactor } from "./factors";
 const rpID = "localhost";
 const expectedOrigin =
   process.env.PILOT_COMPOSE === "1"
     ? process.env.PILOT_TEST === "1"
       ? "http://localhost:3212"
       : "http://localhost:3211"
-    : "http://localhost:3210";
-const purpose = z.enum(["register", "login"]);
-export async function options(cookie: string, action: string, user: string) {
+    : process.env.PILOT_PROTOTYPE === "1"
+      ? "http://localhost:3213"
+      : "http://localhost:3210";
+const purpose = z.enum(["register", "login", "recover"]);
+export async function options(
+  cookie: string,
+  action: string,
+  user: string,
+  input: unknown = {},
+) {
   const mode = purpose.parse(action);
+  if (mode === "recover")
+    user = await recoveryUser(
+      z.object({ recoveryCode: z.string() }).parse(input).recoveryCode,
+    );
   const data =
-    mode === "register"
+    mode !== "login"
       ? await generateRegistrationOptions({
           rpID,
           rpName: "PasarLoka",
@@ -41,7 +53,11 @@ export async function options(cookie: string, action: string, user: string) {
         });
   await pool.query(
     "INSERT INTO challenges VALUES($1,$2,$3,now()+interval '3 minutes') ON CONFLICT(token_hash) DO UPDATE SET purpose=$2,challenge=$3,expires_at=excluded.expires_at",
-    [sessionHash(cookie), mode, data.challenge],
+    [
+      sessionHash(cookie),
+      mode === "recover" ? mode + ":" + user : mode,
+      data.challenge,
+    ],
   );
   return data;
 }
@@ -55,14 +71,18 @@ export async function finish(cookie: string, action: string, input: unknown) {
   const body = z
     .object({
       id: z.string().min(1).max(2048),
+      code: z.string().max(48).optional(),
+      recoveryCode: z.string().max(48).optional(),
       response: z.object({}).passthrough(),
     })
     .passthrough()
     .parse(input);
+  const target =
+    mode === "recover" ? await recoveryUser(body.recoveryCode) : undefined;
   const pending = (
     await pool.query(
       "DELETE FROM challenges WHERE token_hash=$1 AND purpose=$2 AND expires_at>now() RETURNING challenge",
-      [hash, mode],
+      [hash, target ? mode + ":" + target : mode],
     )
   ).rows[0];
   if (!pending) throw new Conflict("Permintaan sudah kedaluwarsa");
@@ -82,7 +102,7 @@ export async function finish(cookie: string, action: string, input: unknown) {
     if (!session) throw new Conflict("Sesi berakhir");
     let user = session.user_id;
     const invalid = new Conflict("Passkey tidak dapat diverifikasi");
-    if (mode === "register") {
+    if (mode !== "login") {
       const result = await verifyRegistrationResponse({
         ...expected,
         response: body as unknown as RegistrationResponseJSON,
@@ -91,7 +111,18 @@ export async function finish(cookie: string, action: string, input: unknown) {
       });
       if (!result.verified || !result.registrationInfo) throw invalid;
       const key = result.registrationInfo.credential;
-      if (
+      if (target) {
+        user = target;
+        await db.query("SELECT id FROM passkeys WHERE user_id=$1 FOR UPDATE", [
+          user,
+        ]);
+        await verifyFactor(db, user, body.code, body.recoveryCode);
+        await db.query(
+          "UPDATE passkeys SET id=$1, public_key=$2, counter=$3 WHERE user_id=$4",
+          [key.id, key.publicKey, key.counter, user],
+        );
+        await db.query("DELETE FROM sessions WHERE user_id=$1", [user]);
+      } else if (
         !(
           await db.query(
             "INSERT INTO passkeys VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
@@ -120,6 +151,7 @@ export async function finish(cookie: string, action: string, input: unknown) {
       });
       if (!result.verified) throw invalid;
       user = key.user_id;
+      await verifyFactor(db, user, body.code);
       await db.query("UPDATE passkeys SET counter=$1 WHERE id=$2", [
         result.authenticationInfo.newCounter,
         key.id,

@@ -39,6 +39,10 @@ import {
 } from "../../../packages/modules/merchant";
 import { options, finish } from "../../../packages/modules/identity";
 import {
+  factorAction,
+  factorConfigured,
+} from "../../../packages/modules/factors";
+import {
   operatorOverview,
   updateProfile,
 } from "../../../packages/modules/review";
@@ -51,6 +55,11 @@ import {
   historyQuery,
 } from "../../../packages/modules/order-history";
 import { createClient } from "redis";
+import {
+  regionalAction,
+  regionalOverview,
+} from "../../../packages/modules/regional";
+import { catalogQuery, searchCatalog } from "../../../packages/modules/catalog";
 
 const redis =
   process.env.PILOT_COMPOSE === "1"
@@ -83,7 +92,7 @@ class Api {
   @Header("Cache-Control", "no-store")
   async health() {
     if (
-      !(await pool.query("SELECT 1 FROM pilot_migrations WHERE version='006'"))
+      !(await pool.query("SELECT 1 FROM pilot_migrations WHERE version='009'"))
         .rowCount
     )
       throw new HttpException("Migrasi diperlukan", 503);
@@ -91,7 +100,7 @@ class Api {
       throw new HttpException("Worker belum siap", 503);
     return {
       status: "ok",
-      migration: "006",
+      migration: "009",
       worker: redis ? "separate" : "inline",
     };
   }
@@ -151,6 +160,44 @@ class Api {
     });
   }
 
+  @Get("regional")
+  @Header("Cache-Control", "private, no-store")
+  async regional(@Headers("cookie") cookie: string) {
+    const actor = await identity(cookie);
+    if (!actor.verified) throw new ForbiddenException();
+    return regionalOverview(actor.user_id);
+  }
+
+  @Post("regional")
+  async regionalCommand(
+    @Headers("cookie") cookie: string,
+    @Headers("x-pilot") mode: string,
+    @Headers("idempotency-key") key: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await identity(cookie);
+    if (!actor.verified) throw new ForbiddenException();
+    return execute(mode, () => {
+      checkRateLimit("regional:" + actor.user_id, 20, 60_000);
+      return regionalAction(actor.user_id, z.uuid().parse(key), body);
+    });
+  }
+
+  @Post("factors")
+  @Header("Cache-Control", "private, no-store")
+  async factors(
+    @Headers("cookie") cookie: string,
+    @Headers("x-pilot") mode: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await identity(cookie);
+    if (!actor.verified) throw new ForbiddenException();
+    return execute(mode, () => {
+      checkRateLimit("factors:" + actor.user_id, 10, 60000);
+      return factorAction(cookie, body);
+    });
+  }
+
   @Post("identity/:step/:action")
   async passkey(
     @Headers("cookie") cookie: string,
@@ -164,7 +211,8 @@ class Api {
     const actor = await identity(cookie);
     return execute(mode, async () => {
       checkRateLimit("identity:" + actor.user_id, 30, 60_000);
-      if (step === "options") return options(cookie, action, actor.user_id);
+      if (step === "options")
+        return options(cookie, action, actor.user_id, body);
       if (step !== "finish")
         throw new HttpException("Tahap tidak dikenal", 404);
       const token = await finish(cookie, action, body);
@@ -200,6 +248,7 @@ class Api {
         );
         actor = await identity(cookieName + "=" + token);
       }
+      actor.factorConfigured = factorConfigured;
       if (actor.operator) {
         const overview = await operatorOverview();
         Object.assign(actor, overview);
@@ -226,6 +275,15 @@ class Api {
       checkRateLimit("merchant:" + actor.user_id, 80, 60_000);
       return manage(actor.user_id, z.uuid().parse(key), body);
     });
+  }
+
+  @Get("catalog/search")
+  @Header("Cache-Control", "no-store")
+  async search(@Query() raw: unknown) {
+    const query = catalogQuery.safeParse(raw);
+    if (!query.success)
+      throw new HttpException("Filter katalog tidak valid", 422);
+    return searchCatalog(query.data);
   }
 
   @Get("catalog")

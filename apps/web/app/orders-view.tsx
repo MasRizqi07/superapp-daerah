@@ -192,6 +192,68 @@ export function OrdersView({
               )}
             </div>
 
+            {o.channel === "ONLINE" && (
+              <>
+                {o.shipment && (
+                  <p>
+                    Resi simulasi {o.shipment.carrier} · {o.shipment.tracking}
+                  </p>
+                )}
+                {o.status === "PENDING" && o.payments?.includes("DECLINED") && (
+                  <p role="status">
+                    Simulasi pembayaran ditolak. Coba bayar lagi sebelum
+                    reservasi berakhir.
+                  </p>
+                )}
+                <details>
+                  <summary>Simulasi DOKU dan WhatsApp</summary>
+                  <p>Riwayat pembayaran lokal</p>
+                  {o.payments?.length ? (
+                    <ol>
+                      {o.payments.map((event) => (
+                        <li key={event}>
+                          {
+                            (
+                              {
+                                PAID: "Dana ditahan",
+                                DECLINED: "Ditolak",
+                                REFUNDED: "Pengembalian dana",
+                                SETTLED: "Pencairan ke saldo toko",
+                              } as Record<string, string>
+                            )[event]
+                          }{" "}
+                          · {amount(o.total)}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p>Belum ada percobaan pembayaran.</p>
+                  )}
+                  {o.status === "PENDING" &&
+                    !o.payments?.includes("DECLINED") && (
+                      <button
+                        className="btn-outline"
+                        disabled={!online || busy || !remaining}
+                        onClick={() => onAction("orders/" + o.id + "/decline")}
+                      >
+                        Uji pembayaran ditolak
+                      </button>
+                    )}
+                  <p>Pratinjau WhatsApp · Tidak ada pesan yang dikirim.</p>
+                  {o.notifications?.length ? (
+                    <ol>
+                      {o.notifications.map((event) => (
+                        <li key={event}>
+                          Pesanan #{o.id.slice(0, 8)} · {ORDER_LABELS[event]}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p>Menunggu pembaruan dari antrean.</p>
+                  )}
+                </details>
+              </>
+            )}
             {o.pickup_code && o.status === "PAID" && (
               <p className="pin-inline">
                 <KeyRound size={15} />

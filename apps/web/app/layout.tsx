@@ -1,5 +1,6 @@
 import "./style.css";
 export const metadata = {
+  icons: { icon: "/icon.svg" },
   manifest: "/manifest.webmanifest",
   title: "PasarLoka · Banyuwangi",
   description: "Belanja dari UMKM Banyuwangi dan kelola kasir lokal",

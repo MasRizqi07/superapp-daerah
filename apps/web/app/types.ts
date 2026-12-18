@@ -38,12 +38,16 @@ export type StoreProduct = {
 };
 
 export type OrderLine = {
+  preorder_days?: number | null;
   name: string;
   qty: number;
   price: number;
 };
 
 export type Order = {
+  shipment?: { tracking: string; carrier: string };
+  payments?: string[];
+  notifications?: string[];
   id: string;
   channel?: "ONLINE" | "POS";
   detail: string;
@@ -70,6 +74,8 @@ export type Order = {
 };
 
 export type IncomingOrder = {
+  tracking?: string;
+  carrier?: string;
   id: string;
   status: string;
   total: string;
@@ -146,6 +152,8 @@ export type LicensedStoreItem = {
 };
 
 export type Account = {
+  factorConfigured?: boolean;
+  mfa?: boolean;
   user_id?: string;
   display_name?: string;
   verified?: boolean;
@@ -176,6 +184,7 @@ export type Account = {
     history: ShiftHistoryItem[];
   };
   wallet?: {
+    reconciliation: { checked: number; mismatches: number };
     settledTotal: string;
     paidOut: string;
     availablePayout: string;
@@ -197,6 +206,8 @@ export const unitPrice = (p: Product, q: number) =>
   Number(p.bulk_min && q >= p.bulk_min ? p.bulk_price : p.price);
 
 export const ORDER_LABELS: Record<string, string> = {
+  DECLINED: "Pembayaran ditolak",
+  SHIPPED: "Paket dikirim",
   PENDING: "Menunggu pembayaran",
   PAID: "Siap diambil / dikirim",
   DELIVERED: "Barang diterima · dana tertahan",

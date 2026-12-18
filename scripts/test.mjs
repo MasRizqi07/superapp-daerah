@@ -1,10 +1,11 @@
 import pg from "pg";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 const url = new URL(process.env.DATABASE_URL);
 if (process.env.PILOT_LOCAL !== "1" || url.hostname !== "127.0.0.1")
   throw Error("Local only");
 const admin = new pg.Client({ connectionString: url.href });
+process.env.PILOT_MFA_KEY = randomBytes(32).toString("hex");
 await admin.connect();
 const name = "pilot_test_" + randomUUID().replaceAll("-", "");
 await admin.query("CREATE DATABASE " + name);

@@ -64,13 +64,19 @@ export async function operatorOverview() {
       pool.query(
         `SELECT
           s.district,
-          count(DISTINCT s.id)::int AS stores,
-          count(DISTINCT p.id) FILTER (WHERE p.active)::int AS active_products,
-          count(DISTINCT o.id) FILTER (WHERE o.status IN ('CASH','PAID','DELIVERED','SETTLED'))::int AS paid_orders,
-          coalesce(sum(DISTINCT CASE WHEN o.status IN ('CASH','PAID','DELIVERED','SETTLED') THEN o.total ELSE 0 END), 0) AS gmv_sample
+          count(*)::int AS stores,
+          coalesce(sum(p.active_products),0)::int AS active_products,
+          coalesce(sum(o.orders_count),0)::int AS orders_count,
+          coalesce(sum(o.gmv),0)::text AS gmv_total,
+          coalesce(sum(o.disputes),0)::int AS disputed_count
          FROM stores s
-         LEFT JOIN products p ON p.store_id=s.id
-         LEFT JOIN orders o ON o.store_id=s.id
+         LEFT JOIN (SELECT store_id,count(*) active_products FROM products WHERE active GROUP BY store_id) p ON p.store_id=s.id
+         LEFT JOIN (
+           SELECT store_id,count(*) orders_count,sum(total) gmv,
+             count(*) FILTER (WHERE status='DISPUTED') disputes
+           FROM orders WHERE status IN ('CASH','PAID','DELIVERED','SETTLED','DISPUTED')
+           GROUP BY store_id
+         ) o ON o.store_id=s.id
          GROUP BY s.district
          ORDER BY stores DESC, s.district ASC`,
       ),
@@ -84,34 +90,11 @@ export async function operatorOverview() {
       ),
     ],
   );
-  // Accurate GMV aggregation per district without row fan-out
-  const gmvByDistrict = (
-    await pool.query(
-      `SELECT s.district,
-        count(o.id)::int AS orders_count,
-        coalesce(sum(o.total),0) AS gmv_total,
-        count(o.id) FILTER (WHERE o.status='DISPUTED')::int AS disputed_count
-       FROM stores s
-       LEFT JOIN orders o ON o.store_id=s.id AND o.status IN ('CASH','PAID','DELIVERED','SETTLED','DISPUTED')
-       GROUP BY s.district`,
-    )
-  ).rows;
-  const gmvMap = new Map(gmvByDistrict.map((g) => [g.district, g]));
 
   return {
     queue: pendingQueue,
     disputes: disputes.rows,
-    districts: districts.rows.map((d) => {
-      const g = gmvMap.get(d.district);
-      return {
-        district: d.district,
-        stores: d.stores,
-        active_products: d.active_products,
-        orders_count: g?.orders_count ?? 0,
-        gmv_total: String(g?.gmv_total ?? 0),
-        disputed_count: g?.disputed_count ?? 0,
-      };
-    }),
+    districts: districts.rows,
     licensedStores: licensedStores.rows,
   };
 }

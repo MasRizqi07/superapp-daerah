@@ -88,6 +88,33 @@ for (const engine of [chromium, firefox, webkit]) {
     }
     await button("Tambah Kopi Arabika Ijen").waitFor();
     await checkLayout("pasar");
+    await page.setViewportSize({ width: 320, height: 480 });
+    const timing = page.getByLabel("Pesanan berdasarkan waktu persiapan");
+    await timing.selectOption("preorder");
+    await page.getByText("Tidak ada produk yang cocok").waitFor();
+    await button("Reset filter").press("Enter");
+    assert.equal(await timing.inputValue(), "all");
+    await button("Minuman").press("Space");
+    await button("Stok tersedia").press("Space");
+    await page.keyboard.press("Tab");
+    assert.ok(
+      await timing.evaluate(
+        (el) =>
+          document.activeElement === el &&
+          getComputedStyle(el.parentElement).outlineStyle === "solid",
+      ),
+    );
+    await button("Reset filter").click();
+    await page.getByLabel("Urutkan produk").selectOption("desc");
+    await button("Reset filter").click();
+    for (const category of ["Hasil bumi", "Camilan", "Semua"])
+      await button(category).click();
+    await buyAndRemove();
+    async function buyAndRemove() {
+      await button("Tambah Kopi Arabika Ijen").click();
+      await button("Kurangi Kopi Arabika Ijen").click();
+      await button("Keranjang 0").waitFor();
+    }
     await page.getByLabel("Urutkan produk").selectOption("asc");
     assert.equal(
       await page.locator(".product h3").first().innerText(),

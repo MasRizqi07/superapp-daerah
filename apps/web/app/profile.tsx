@@ -6,6 +6,7 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import { amount, type Account } from "./types";
+import { Regional } from "./regional";
 
 export function Profile({
   products,
@@ -26,6 +27,23 @@ export function Profile({
     [message, setMessage] = useState(""),
     [disputeNotes, setDisputeNotes] = useState<Record<string, string>>({});
   const disabled = busy || !online;
+  const [setup, setSetup] = useState("");
+  const [backup, setBackup] = useState("");
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState("");
+
+  function factor(action: "start" | "activate" | "rotate") {
+    void run(async () => {
+      const result = (await request(
+        "factors",
+        action === "start" ? { action } : { action, code },
+      )) as { setupKey?: string; recoveryCode?: string };
+      setSetup(result.setupKey ?? "");
+      setBackup(result.recoveryCode ?? "");
+      setCode("");
+      await refresh();
+    });
+  }
 
   async function run(fn: () => Promise<void>) {
     if (disabled) return;
@@ -44,7 +62,7 @@ export function Profile({
     }
   }
 
-  async function auth(mode: "login" | "register" | "logout") {
+  async function auth(mode: "login" | "register" | "logout" | "recover") {
     if (
       mode !== "register" &&
       !confirm(
@@ -55,9 +73,12 @@ export function Profile({
     await run(async () => {
       let response: unknown = {};
       if (mode !== "logout") {
-        const optionsJSON = await request("identity/options/" + mode, {});
+        const optionsJSON = await request(
+          "identity/options/" + mode,
+          mode === "recover" ? { recoveryCode: recovery } : {},
+        );
         response =
-          mode === "register"
+          mode !== "login"
             ? await startRegistration({
                 optionsJSON: optionsJSON as Parameters<
                   typeof startRegistration
@@ -69,7 +90,16 @@ export function Profile({
                 >[0]["optionsJSON"],
               });
       }
-      await request("identity/finish/" + mode, response);
+      await request(
+        "identity/finish/" + mode,
+        mode === "login" || mode === "recover"
+          ? {
+              ...(response as object),
+              code,
+              recoveryCode: mode === "recover" ? recovery : undefined,
+            }
+          : response,
+      );
       if (mode === "register") {
         await refresh();
         setMessage("Passkey tersimpan.");
@@ -218,16 +248,124 @@ export function Profile({
             <>
               <p>ID akun · {a.user_id}</p>
               {form("profile", "Simpan profil")}
+              {a.factorConfigured && (
+                <section className="factor">
+                  <h3>Verifikasi dua langkah {a.mfa ? "aktif" : ""}</h3>
+                  {!a.mfa && !setup && (
+                    <button
+                      className="primary"
+                      disabled={disabled}
+                      onClick={() => factor("start")}
+                    >
+                      Hubungkan autentikator
+                    </button>
+                  )}
+                  {setup && (
+                    <p>
+                      Masukkan kunci ini di aplikasi autentikator dalam 10
+                      menit. Pilih TOTP 6 digit, 30 detik.<code>{setup}</code>
+                    </p>
+                  )}
+                  {backup ? (
+                    <>
+                      <p>
+                        Simpan kode pemulihan sekali pakai ini di tempat
+                        terpisah. Sesi lain sudah ditutup.
+                      </p>
+                      <code>{backup}</code>
+                      <button disabled={disabled} onClick={() => setBackup("")}>
+                        Saya sudah menyimpan kode
+                      </button>
+                    </>
+                  ) : (
+                    (setup || a.mfa) && (
+                      <>
+                        <label>
+                          Kode autentikator
+                          <input
+                            type="password"
+                            autoComplete="one-time-code"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={code}
+                            onChange={(e) => setCode(e.target.value)}
+                          />
+                        </label>
+                        {a.mfa && (
+                          <p>
+                            Kode baru menggantikan kode pemulihan lama dan
+                            menutup sesi lain. Buat kode baru setelah mengganti
+                            passkey.
+                          </p>
+                        )}
+                        <button
+                          className="primary"
+                          disabled={disabled || !/^\d{6}$/.test(code)}
+                          onClick={() => factor(a.mfa ? "rotate" : "activate")}
+                        >
+                          {a.mfa
+                            ? "Ganti kode pemulihan"
+                            : "Aktifkan verifikasi"}
+                        </button>
+                      </>
+                    )
+                  )}
+                </section>
+              )}
               <button onClick={() => auth("logout")} disabled={disabled}>
                 Keluar
               </button>
             </>
           ) : (
             <>
-              <p>
-                Daftarkan passkey untuk membuka kembali pesanan dan toko. Pilot
-                ini mendukung satu passkey per akun tanpa pemulihan.
-              </p>
+              <p>Daftarkan passkey untuk membuka kembali pesanan dan toko.</p>
+              {a.factorConfigured && (
+                <section className="factor">
+                  <label>
+                    Kode verifikasi jika aktif
+                    <input
+                      type="password"
+                      autoComplete="one-time-code"
+                      maxLength={48}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.trim())}
+                    />
+                  </label>
+                  <p>
+                    Jika autentikator hilang, masukkan kode pemulihan di atas
+                    dan masuk dengan passkey. Setelah itu, aktifkan kembali
+                    verifikasi dua langkah.
+                  </p>
+                  <details>
+                    <summary>Passkey hilang</summary>
+                    <p>
+                      Isi kode autentikator di atas dan kode pemulihan di bawah.
+                      Passkey baru menggantikan yang lama dan menutup sesi lain.
+                      Setelah masuk, buat kode pemulihan baru.
+                    </p>
+                    <label>
+                      Kode pemulihan
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        maxLength={48}
+                        value={recovery}
+                        onChange={(e) => setRecovery(e.target.value.trim())}
+                      />
+                    </label>
+                    <button
+                      disabled={
+                        disabled ||
+                        !/^\d{6}$/.test(code) ||
+                        recovery.length !== 48
+                      }
+                      onClick={() => auth("recover")}
+                    >
+                      Ganti passkey yang hilang
+                    </button>
+                  </details>
+                </section>
+              )}
               <div className="actions">
                 <button
                   className="primary"
@@ -244,6 +382,9 @@ export function Profile({
           )}
         </article>
 
+        {a.verified && a.user_id && (
+          <Regional key={a.user_id} user={a.user_id} online={online} />
+        )}
         {a.role === "OWNER" && (
           <article>
             <Store />

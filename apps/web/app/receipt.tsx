@@ -1,7 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Copy, Printer, X } from "lucide-react";
-import { amount, ORDER_LABELS, type Order } from "./types";
+import { amount, ORDER_LABELS, type Order, type OrderLine } from "./types";
+
+function receiptName(item: OrderLine) {
+  return item.preorder_days
+    ? `${item.name} (pre-order ${item.preorder_days} hari)`
+    : item.name;
+}
 
 export function ReceiptDialog({
   order,
@@ -44,7 +50,7 @@ export function ReceiptDialog({
       ...(order.items?.length
         ? order.items.map(
             (i) =>
-              `${i.name} (${i.qty} x ${amount(i.price)}) = ${amount(i.qty * i.price)}`,
+              `${receiptName(i)} (${i.qty} x ${amount(i.price)}) = ${amount(i.qty * i.price)}`,
           )
         : [order.detail]),
     ];
@@ -128,7 +134,7 @@ export function ReceiptDialog({
             order.items.map((item, idx) => (
               <div className="row receipt-line" key={idx}>
                 <div>
-                  {item.name}
+                  {receiptName(item)}
                   <br />
                   <small>
                     {item.qty} × {amount(item.price)}

@@ -31,9 +31,12 @@ jobs:
           pnpm lint
           pnpm check
           pnpm test
+          pnpm restore:test
           pnpm build
       - run: |
           pnpm e2e
+          pnpm exec playwright install --with-deps firefox webkit
+          pnpm e2e:responsive
           pnpm bench
 
 

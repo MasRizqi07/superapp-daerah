@@ -2,7 +2,11 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 mkdirSync(".local", { recursive: true });
-for (const file of [".local/docker-password", ".local/docker-admin"])
+for (const file of [
+  ".local/docker-password",
+  ".local/docker-admin",
+  ".local/docker-mfa",
+])
   if (!existsSync(file))
     writeFileSync(file, randomBytes(32).toString("hex"), {
       mode: 0o600,

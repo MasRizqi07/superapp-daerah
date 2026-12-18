@@ -15,6 +15,7 @@
     "e2e:responsive": "node --env-file=.env scripts/test.mjs --browser --responsive",
     "e2e": "node --env-file=.env scripts/test.mjs --browser",
     "preview": "node scripts/preview.mjs",
+    "prototype": "node --env-file=.env scripts/prototype.mjs",
     "lint": "eslint apps packages scripts tests && prettier --check apps packages scripts tests"
   },
   "devDependencies": {

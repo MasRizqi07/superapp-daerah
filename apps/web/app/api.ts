@@ -42,7 +42,7 @@ export async function request<T = unknown>(
 
 // Persist only an opaque digest and the retry key, never the delivery or payout details.
 export async function sendOnce(
-  path: "checkout" | "merchant",
+  path: "checkout" | "merchant" | "regional",
   user: string | undefined,
   body: unknown,
 ) {

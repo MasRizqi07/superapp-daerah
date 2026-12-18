@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const project = process.env.PILOT_TEST_PROJECT;
@@ -6,6 +7,18 @@ if (project && !/^pasarloka-test-[a-f0-9]{32}$/.test(project))
   throw Error("Invalid test project");
 const base = project ? "http://localhost:3212" : "http://localhost:3210";
 const browser = await chromium.launch({ channel: "chrome" });
+function appCode(key, offset = 0) {
+  const bits = Array.from(key, (c) =>
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"),
+  ).join("");
+  const secret = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset));
+  const mac = createHmac("sha1", secret).update(step).digest();
+  return String(
+    (mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000,
+  ).padStart(6, "0");
+}
 try {
   const ctx = await browser.newContext({
     viewport: { width: 1300, height: 880 },
@@ -42,9 +55,17 @@ try {
       )
       .fill(String(value));
   }
+  await p.getByLabel("Pre-order online").selectOption("14");
   await click("Tambah produk");
 
   await p.getByRole("heading", { name: "Serai Wangi" }).waitFor();
+  await p.getByText(/Kelola & edit katalog/).click();
+  const editDays = p.locator('.edit-grid select[name="preorderDays"]');
+  assert.equal(await editDays.inputValue(), "14");
+  await editDays.selectOption("30");
+  await click("Simpan perubahan produk");
+  await p.getByText("Simpan perubahan produk berhasil").waitFor();
+  await p.getByText(/Kelola & edit katalog/).click();
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await ctx.setOffline(true);
   await click("Tambah Serai Wangi");
@@ -227,6 +248,142 @@ try {
   await click("Tutup shift kasir");
   await p.getByText("Tutup shift kasir berhasil").waitFor();
   await p.getByText("Riwayat 5 rekonsiliasi shift terakhir").waitFor();
+  const buyer = await browser.newPage({
+    viewport: { width: 375, height: 800 },
+  });
+  buyer.on("pageerror", (error) => errors.push(error.message));
+  buyer.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  await buyer.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.copied = text;
+        },
+      },
+    });
+  });
+  const buy = (name) => buyer.getByRole("button", { name, exact: true });
+  await buyer.goto(base);
+  await buy("Tambah Serai Wangi").waitFor();
+  const timing = buyer.getByLabel("Pesanan berdasarkan waktu persiapan");
+  await timing.selectOption("regular");
+  assert.equal(await buy("Tambah Serai Wangi").count(), 0);
+  await timing.selectOption("preorder");
+  await buyer.getByText("Pre-order 30 hari", { exact: true }).waitFor();
+  await buy("Lite").click();
+  assert.equal(await buyer.locator(".product .pack").count(), 0);
+  await buy("Lite aktif").click();
+  await buyer.setViewportSize({ width: 320, height: 400 });
+  await buyer.evaluate(() => {
+    document.body.style.fontSize = "200%";
+  });
+  const search = buyer.getByLabel("Cari produk");
+  await search.focus();
+  await search.scrollIntoViewIfNeeded();
+  assert.ok(
+    await search.evaluate(
+      (el) => el.getBoundingClientRect().bottom <= innerHeight,
+    ),
+  );
+  assert.ok(
+    await buyer
+      .locator("#katalog")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await buyer.evaluate(() => {
+    document.body.style.fontSize = "";
+  });
+  await buyer.setViewportSize({ width: 375, height: 800 });
+  await buy("Tambah Serai Wangi").click();
+  await buy("Keranjang 1").click();
+  await buyer.getByRole("dialog").getByText("Pre-order 30 hari").waitFor();
+  await buyer.getByLabel("Metode pengiriman").selectOption("COURIER");
+  await buyer.getByLabel("Alamat pengantaran").fill("Alamat uji pengiriman");
+  await buy("Buat pesanan").click();
+  await buyer
+    .getByRole("heading", { name: /Serai Wangi.*pre-order 30 hari/ })
+    .waitFor();
+  await buy("Struk").click();
+  await buyer
+    .getByRole("dialog")
+    .getByText(/pre-order 30 hari/)
+    .waitFor();
+  await buy("Salin teks WA").click();
+  await buyer.getByText("Struk disalin tanpa PIN.").waitFor();
+  assert.match(await buyer.evaluate(() => window.copied), /pre-order 30 hari/);
+  await buyer.keyboard.press("Escape");
+  await buyer.getByText("Simulasi DOKU dan WhatsApp").click();
+  await buy("Uji pembayaran ditolak").click();
+  await buyer.getByText(/Simulasi pembayaran ditolak/).waitFor();
+  await buy("Simulasi bayar").click();
+  await buyer.getByText(/PIN Serah Terima/).waitFor();
+  await openShop(p);
+  await p.getByLabel("Kurir simulasi").selectOption("NATIONAL");
+  await click("Buat resi simulasi");
+  await p.getByText(/Resi simulasi NATIONAL/).waitFor();
+  await p.getByText("Dompet escrow & pembukuan CSV").click();
+  await p.getByText(/Rekonsiliasi lokal.*0 selisih/).waitFor();
+  await buy("Pasar").click();
+  await buy("Pesanan").click();
+  await buyer.getByText(/Resi simulasi NATIONAL/).waitFor();
+  await buy("Simulasi refund").click();
+  await buyer
+    .getByText(/Dana dikembalikan/)
+    .first()
+    .waitFor();
+  await enroll(buyer);
+  await buyer.getByLabel("Jenis layanan").selectOption("JASTIP");
+  await buyer.getByLabel("Rincian permintaan").fill("Titip belanja untuk uji");
+  await buy("Ajukan permintaan").click();
+  await buyer.getByText("Menunggu toko").waitFor();
+  await click("Akun");
+  await click("Terima permintaan");
+  await p.getByText("Disetujui toko").waitFor();
+  await buy("Muat ulang daftar").click();
+  await buy("Konfirmasi selesai").click();
+  await buyer.getByText("Selesai", { exact: true }).waitFor();
+  await buy("Hubungkan autentikator").click();
+  const secret = await buyer.locator(".factor code").innerText();
+  await buyer
+    .getByLabel("Kode autentikator", { exact: true })
+    .fill(appCode(secret, -1));
+  await buy("Aktifkan verifikasi").click();
+  await buy("Saya sudah menyimpan kode").waitFor();
+  const backup = await buyer.locator(".factor code").innerText();
+  const session = async () =>
+    (await buyer.request.post(api + "session", { headers, data: {} })).json();
+  const original = await session();
+  assert.equal(original.mfa, true);
+  await buy("Saya sudah menyimpan kode").click();
+  buyer.on("dialog", (d) => d.accept());
+  await Promise.all([buyer.waitForEvent("load"), buy("Keluar").click()]);
+  await buy("Akun").click();
+  await buyer.getByText("Passkey hilang", { exact: true }).click();
+  await buyer.getByLabel("Kode pemulihan", { exact: true }).fill(backup);
+  await buyer.getByLabel("Kode verifikasi jika aktif").fill(appCode(secret));
+  await Promise.all([
+    buyer.waitForEvent("load"),
+    buy("Ganti passkey yang hilang").click(),
+  ]);
+  assert.equal((await session()).user_id, original.user_id);
+  assert.equal(
+    (
+      await buyer.request.post(api + "identity/options/recover", {
+        headers,
+        data: { recoveryCode: backup },
+      })
+    ).status(),
+    409,
+  );
+  console.log(
+    "PASS simulated decline, retry, national shipment, reconciliation, refund, Jastip, TOTP activation, lost passkey recovery and replay rejection",
+  );
+  await buyer.close();
+  console.log(
+    "PASS pre-order 30 hari, filter, cart, checkout, history, receipt, copy, Escape",
+  );
   const csvRes = await ctx.request.get(api + "merchant/ledger.csv");
   assert.equal(csvRes.status(), 200);
   assert.ok((await csvRes.text()).includes("Waktu WIB"));
