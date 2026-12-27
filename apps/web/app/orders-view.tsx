@@ -124,6 +124,7 @@ export function OrdersView({
       <div className="chips">
         {filters.map(([id, tab]) => (
           <button
+            type="button"
             key={id}
             disabled={!online || busy}
             aria-pressed={history.view === id}
@@ -137,7 +138,10 @@ export function OrdersView({
       </div>
       {history.error && (
         <div role="alert">
-          {history.error} <button onClick={history.refresh}>Coba lagi</button>
+          {history.error}{" "}
+          <button type="button" onClick={history.refresh}>
+            Coba lagi
+          </button>
         </div>
       )}
       {!history.orders.length && !history.error && (
@@ -232,6 +236,7 @@ export function OrdersView({
                   {o.status === "PENDING" &&
                     !o.payments?.includes("DECLINED") && (
                       <button
+                        type="button"
                         className="btn-outline"
                         disabled={!online || busy || !remaining}
                         onClick={() => onAction("orders/" + o.id + "/decline")}
@@ -256,7 +261,7 @@ export function OrdersView({
             )}
             {o.pickup_code && o.status === "PAID" && (
               <p className="pin-inline">
-                <KeyRound size={15} />
+                <KeyRound size={15} aria-hidden="true" />
                 PIN Serah Terima: <strong>{o.pickup_code}</strong> · berikan ke
                 kasir/kurir saat barang diserahkan
               </p>
@@ -264,8 +269,8 @@ export function OrdersView({
 
             {o.fulfillment === "COURIER" && o.delivery_address && (
               <small className="block-meta">
-                <Truck size={14} /> Pengantaran: {o.delivery_address}, Kec.{" "}
-                {o.delivery_district}
+                <Truck size={14} aria-hidden="true" /> Pengantaran:{" "}
+                {o.delivery_address}, Kec. {o.delivery_district}
               </small>
             )}
 
@@ -330,6 +335,7 @@ export function OrdersView({
             <div className="actions">
               {Object.entries(ACTION_BUTTONS[o.status] || {}).map(([a, l]) => (
                 <button
+                  type="button"
                   key={a}
                   disabled={
                     history.loading ||
@@ -351,8 +357,8 @@ export function OrdersView({
                   {l}
                 </button>
               ))}
-              <button onClick={() => setReceiptId(o.id)}>
-                <Printer size={16} />
+              <button type="button" onClick={() => setReceiptId(o.id)}>
+                <Printer size={16} aria-hidden="true" />
                 Struk
               </button>
             </div>
@@ -363,6 +369,7 @@ export function OrdersView({
       {(history.previous || history.next) && (
         <div className="row wrap-row pagination">
           <button
+            type="button"
             disabled={!online || busy || !history.previous}
             onClick={history.previous}
           >
@@ -370,6 +377,7 @@ export function OrdersView({
           </button>
           <small>Halaman {history.page}</small>
           <button
+            type="button"
             disabled={!online || busy || !history.next}
             onClick={history.next}
           >

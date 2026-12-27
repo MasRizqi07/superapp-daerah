@@ -288,7 +288,7 @@ export function Shop({
             {o.status === "PAID" && (
               <div className="inline-pin">
                 <label>
-                  <KeyRound size={16} />
+                  <KeyRound size={16} aria-hidden="true" />
                   PIN pembeli (6 digit)
                   <input
                     type="text"
@@ -306,6 +306,7 @@ export function Shop({
                   />
                 </label>
                 <button
+                  type="button"
                   className="primary"
                   disabled={busy || !online || (pins[o.id] || "").length !== 6}
                   onClick={async () => {
@@ -341,6 +342,7 @@ export function Shop({
                   />
                 </label>
                 <button
+                  type="button"
                   disabled={busy || !online}
                   onClick={async () => {
                     setBusy(true);
@@ -367,6 +369,7 @@ export function Shop({
             {isOwner && o.status === "DELIVERED" && o.settle_ready && (
               <div className="actions">
                 <button
+                  type="button"
                   className="primary"
                   disabled={busy || !online}
                   onClick={async () => {
@@ -393,7 +396,7 @@ export function Shop({
   if (!account.store_id)
     return (
       <article>
-        <h2>Buka toko lokal</h2>
+        <h1 className="page-title">Buka toko lokal</h1>
         <p>
           Gunakan data contoh. Akses toko terikat sesi browser ini selama 7
           hari.
@@ -432,7 +435,7 @@ export function Shop({
   if (account.role !== "OWNER")
     return (
       <article>
-        <h2>{account.name}</h2>
+        <h1 className="page-title">{account.name}</h1>
         <p>Akses kasir · Penjualan tunai</p>
         {renderShiftSection()}
         {renderIncomingOrders(false)}
@@ -444,7 +447,7 @@ export function Shop({
 
   return (
     <article>
-      <h2>{account.name}</h2>
+      <h1 className="page-title">{account.name}</h1>
       <p>
         Dalam Proses Legalisasi · hingga{" "}
         {new Date(account.license_deadline!).toLocaleDateString("id-ID")} ·{" "}
@@ -475,7 +478,7 @@ export function Shop({
           </p>
         )}
         <p>
-          <Wallet size={16} /> Total selesai (Settled):{" "}
+          <Wallet size={16} aria-hidden="true" /> Total selesai (Settled):{" "}
           <strong>{amount(account.wallet?.settledTotal ?? 0)}</strong> · Sudah
           ditarik: {amount(account.wallet?.paidOut ?? 0)} · Tersedia:{" "}
           <strong>{amount(availablePayout)}</strong>
@@ -512,7 +515,7 @@ export function Shop({
             href="/api/v1/merchant/ledger.csv"
             download="pembukuan-pasarloka.csv"
           >
-            <Download size={16} />
+            <Download size={16} aria-hidden="true" />
             Unduh pembukuan (.CSV)
           </a>
         </div>

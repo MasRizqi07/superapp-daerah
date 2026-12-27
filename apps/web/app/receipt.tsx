@@ -78,8 +78,8 @@ export function ReceiptDialog({
     >
       <div className="row no-print">
         <h2>Struk #{refCode}</h2>
-        <button aria-label="Tutup struk" onClick={onClose}>
-          <X />
+        <button type="button" aria-label="Tutup struk" onClick={onClose}>
+          <X aria-hidden="true" />
         </button>
       </div>
       <div className="receipt-paper">
@@ -199,12 +199,16 @@ export function ReceiptDialog({
       </div>
 
       <div className="actions no-print">
-        <button className="primary" onClick={() => window.print()}>
-          <Printer />
+        <button
+          type="button"
+          className="primary"
+          onClick={() => window.print()}
+        >
+          <Printer aria-hidden="true" />
           Cetak struk
         </button>
-        <button onClick={copySummary}>
-          <Copy />
+        <button type="button" onClick={copySummary}>
+          <Copy aria-hidden="true" />
           Salin teks WA
         </button>
       </div>

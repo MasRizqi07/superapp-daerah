@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
 
 const base = "http://localhost:3210";
-const widths = [320, 375, 430, 480, 768, 1024, 1440];
+const widths = [320, 360, 375, 430, 480, 768, 1024, 1440];
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await engine.launch(
     engine === chromium ? { channel: "chrome" } : {},

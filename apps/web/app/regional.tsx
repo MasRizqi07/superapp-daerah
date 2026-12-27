@@ -92,6 +92,7 @@ export function Regional({ user, online }: { user: string; online: boolean }) {
       ) : (
         <>
           <button
+            type="button"
             className="btn-outline"
             disabled={busy || (!data && !error)}
             onClick={refresh}
@@ -164,6 +165,7 @@ export function Regional({ user, online }: { user: string; online: boolean }) {
               {data.requests.map((r) => {
                 const action = (state: keyof typeof states, label: string) => (
                   <button
+                    type="button"
                     className="btn-outline"
                     disabled={busy}
                     onClick={() =>

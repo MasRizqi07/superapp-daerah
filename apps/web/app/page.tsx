@@ -315,16 +315,18 @@ export default function Home() {
         {cart[p.id] > 0 && (
           <>
             <button
+              type="button"
               disabled={busy}
               aria-label={"Kurangi " + p.name}
               onClick={() => add(p, -1)}
             >
-              <Minus size={16} />
+              <Minus size={16} aria-hidden="true" />
             </button>
             {cart[p.id]}
           </>
         )}
         <button
+          type="button"
           disabled={
             !ready ||
             busy ||
@@ -334,7 +336,7 @@ export default function Home() {
           aria-label={"Tambah " + p.name}
           onClick={() => add(p, 1)}
         >
-          <Plus size={18} />
+          <Plus size={18} aria-hidden="true" />
         </button>
       </div>
     );
@@ -347,15 +349,19 @@ export default function Home() {
 
   return (
     <>
+      <a className="skip-link" href="#konten-utama">
+        Lompat ke konten utama
+      </a>
       <header>
         <div className="wrap row">
           <strong className="brand">
-            <ShoppingBasket />
+            <ShoppingBasket aria-hidden="true" />
             PasarLoka
           </strong>
-          <nav>
+          <nav aria-label="Navigasi utama">
             {["Pasar", "Pesanan", "Kasir", "Akun"].map((s, i) => (
               <button
+                type="button"
                 key={s}
                 aria-current={mode === s ? "page" : undefined}
                 className={mode === s ? "active" : ""}
@@ -363,10 +369,10 @@ export default function Home() {
               >
                 {
                   [
-                    <Store key="a" />,
-                    <ReceiptText key="b" />,
-                    <ShoppingBag key="c" />,
-                    <UserRound key="d" />,
+                    <Store key="a" aria-hidden="true" />,
+                    <ReceiptText key="b" aria-hidden="true" />,
+                    <ShoppingBag key="c" aria-hidden="true" />,
+                    <UserRound key="d" aria-hidden="true" />,
                   ][i]
                 }
                 {s}
@@ -374,6 +380,7 @@ export default function Home() {
             ))}
           </nav>
           <button
+            type="button"
             aria-pressed={lite}
             disabled={!ready}
             className="lite"
@@ -385,24 +392,25 @@ export default function Home() {
                 .catch(cacheFailed);
             }}
           >
-            <Leaf />
+            <Leaf aria-hidden="true" />
             Lite {lite ? "aktif" : ""}
           </button>
           {mode !== "Akun" && mode !== "Pesanan" && (
             <button
+              type="button"
               className="primary"
               onClick={() => dialog.current?.showModal()}
             >
-              <ShoppingBag />
+              <ShoppingBag aria-hidden="true" />
               {pos ? "Draf" : "Keranjang"} <b>{count}</b>
             </button>
           )}
         </div>
       </header>
-      <main className="wrap">
+      <main id="konten-utama" className="wrap">
         <div className="row context">
           <span>
-            <MapPin />
+            <MapPin aria-hidden="true" />
             Banyuwangi, Jawa Timur
           </span>
           <small>
@@ -417,7 +425,11 @@ export default function Home() {
         {syncError && (
           <div className="sync-warning row wrap-row" role="status">
             {syncError}
-            <button disabled={syncing} onClick={() => void refresh()}>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void refresh()}
+            >
               {syncing ? "Menyambungkan…" : "Coba lagi"}
             </button>
           </div>
@@ -454,6 +466,9 @@ export default function Home() {
                 online={online}
               />
             )}
+            {!pos && lite && (
+              <h1 className="page-title">PasarLoka · Mode Lite</h1>
+            )}
             {!pos && !lite && (
               <section className="hero">
                 <Landscape />
@@ -465,7 +480,7 @@ export default function Home() {
                     langsung ke rumah.
                   </h1>
                   <a href="#katalog">
-                    Jelajahi pasar <ArrowRight />
+                    Lihat produk hari ini <ArrowRight aria-hidden="true" />
                   </a>
                 </div>
               </section>
@@ -484,12 +499,13 @@ export default function Home() {
             )}
             {count > 0 && (
               <button
+                type="button"
                 className="float primary"
                 onClick={() => dialog.current?.showModal()}
               >
                 {count} barang ·{" "}
                 {groups.size > 1 ? groups.size + " toko" : amount(total)}{" "}
-                <ChevronRight />
+                <ChevronRight aria-hidden="true" />
               </button>
             )}
           </>
@@ -506,11 +522,12 @@ export default function Home() {
         <div className="row">
           <h2 id="cart-heading">{pos ? "Kasir tunai" : "Keranjang"}</h2>
           <button
+            type="button"
             disabled={busy}
             aria-label="Tutup"
             onClick={() => dialog.current?.close()}
           >
-            <X />
+            <X aria-hidden="true" />
           </button>
         </div>
         {message && <p role="alert">{message}</p>}
@@ -699,6 +716,7 @@ export default function Home() {
               </p>
             )}
             <button
+              type="button"
               className="primary"
               disabled={
                 busy ||
@@ -719,7 +737,7 @@ export default function Home() {
                     ? "Catat penjualan"
                     : "Buat pesanan"}
             </button>
-            <button disabled={busy} onClick={() => clearStore()}>
+            <button type="button" disabled={busy} onClick={() => clearStore()}>
               Kosongkan toko ini
             </button>
           </>

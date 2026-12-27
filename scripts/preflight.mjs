@@ -151,7 +151,7 @@ console.log(`=== PasarLoka Preflight (${target.toUpperCase()}) ===`);
 for (const c of checks) {
   const tag = c.ok ? "PASS" : c.required ? "FAIL" : "INFO";
   if (!c.ok && c.required) failed += 1;
-  console.log(`[${tag}] ${c.name} — ${c.detail}`);
+  console.log(`[${tag}] ${c.name}: ${c.detail}`);
 }
 if (failed > 0) {
   console.log(
