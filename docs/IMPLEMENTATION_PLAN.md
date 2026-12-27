@@ -73,11 +73,11 @@ Dokumen ini memetakan seluruh temuan dari Fase 0 Discovery ke backlog terurut be
 - **Risiko:** Sedang pada selector test E2E (pastikan semua heading & button tetap cocok dengan `tests/browser.mjs`, `tests/responsive.mjs`, `tests/prototype.mjs`).
 
 ### P1-2: Copywriting & Kebersihan Teks (Anti-Slop R-02, R-15, R-16)
-- **Masalah:** Teks CTA hero `"Jelajahi pasar"` terlalu generik (R-15: hindari "Explore/Jelajahi"), serta `scripts/preflight.mjs`, `README.md`, dan `docs/STAGING_AND_SANDBOX_RUNBOOK.md` masih memakai karakter em dash (`—`) yang dilarang R-02.
-- **Bukti:** `apps/web/app/page.tsx:419`, `scripts/preflight.mjs:23-155`, `README.md:1`, `docs/STAGING_AND_SANDBOX_RUNBOOK.md:1,34`.
+- **Masalah:** Teks CTA hero `"Jelajahi pasar"` terlalu generik (R-15: hindari "Explore/Jelajahi"), serta `scripts/preflight.mjs`, `README.md`, dan `docs/STAGING_AND_SANDBOX_RUNBOOK.md` masih memakai karakter em dash yang dilarang R-02.
+- **Bukti:** `apps/web/app/page.tsx:419`, `scripts/preflight.mjs:154`, `README.md:1`, `docs/STAGING_AND_SANDBOX_RUNBOOK.md:1,34`.
 - **Dampak:** Inkonsistensi copy dan pelanggaran aturan Anti-Slop R-02 / R-15.
 - **Solusi:** Ganti CTA hero menjadi spesifik konteks produk (`"Lihat produk hari ini"`), hilangkan seluruh em dash di dokumentasi dan output skrip yang dikelola proyek, pastikan zero buzzword dan zero klaim tanpa bukti.
-- **Acceptance Criteria:** Pencarian em dash (`—`) di `apps/`, `packages/`, `scripts/`, `README.md`, dan `docs/` menghasilkan 0 kecocokan.
+- **Acceptance Criteria:** Pencarian karakter em dash di `apps/`, `packages/`, `scripts/`, `README.md`, dan `docs/` menghasilkan 0 kecocokan.
 - **Risiko:** Rendah (sudah dipastikan tidak ada test yang bergantung pada teks `"Jelajahi pasar"` atau karakter `—`).
 
 ### P1-3: QA End-to-End Menyeluruh & Test Otomatis Tambahan

@@ -1,4 +1,4 @@
-# Runbook Integrasi Sandbox & Staging — PasarLoka
+# Runbook Integrasi Sandbox & Staging: PasarLoka
 
 Dokumen ini memisahkan secara tegas batas antara **prototipe/pilot lokal**, **uji sandbox penyedia**, **lingkungan staging**, dan **rilis publik**.
 
@@ -31,7 +31,7 @@ pnpm preflight -- --target=staging
 
 ---
 
-## 2. Persiapan Integrasi DOKU (PJP Berizin — Hold & Release / Split Settlement)
+## 2. Persiapan Integrasi DOKU (PJP Berizin: Hold & Release / Split Settlement)
 
 ### 2.1 Syarat Non-Teknis (Sebelum Live Money)
 1. Konfirmasi kontrak resmi DOKU untuk fitur **Hold & Release** dan **Split Settlement** (kanal QRIS/VA, durasi hold minimal > 24 jam masa komplain, mekanisme refund penuh/parsial, biaya MDR, dan SLA settlement).
