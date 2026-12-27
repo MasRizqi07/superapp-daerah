@@ -39,7 +39,76 @@ try {
   });
   assert.equal(webhookRes.status(), 503);
   assert.equal((await ctx.request.get(base + "/api/v1/audit")).status(), 403);
+  // Unauthenticated access checks across protected endpoints
+  const anon = await browser.newContext();
+  try {
+    for (const ep of ["orders", "audit", "merchant/ledger.csv", "regional"]) {
+      assert.equal(
+        (await anon.request.get(base + "/api/v1/" + ep)).status(),
+        403,
+      );
+    }
+    for (const ep of ["checkout", "merchant", "account", "factors"]) {
+      assert.equal(
+        (
+          await anon.request.post(base + "/api/v1/" + ep, {
+            headers: { "x-pilot": "local" },
+            data: {},
+          })
+        ).status(),
+        403,
+      );
+    }
+  } finally {
+    await anon.close();
+  }
+  // Invalid query/payload validation checks
+  assert.equal(
+    (await ctx.request.get(base + "/api/v1/catalog/search?limit=999")).status(),
+    422,
+  );
+  assert.equal(
+    (await ctx.request.get(base + "/api/v1/orders?limit=999")).status(),
+    422,
+  );
+  assert.equal(
+    (
+      await ctx.request.post(base + "/api/v1/checkout", {
+        headers: {
+          "x-pilot": "local",
+          "idempotency-key": crypto.randomUUID(),
+        },
+        data: { channel: "ONLINE", items: [], expected: 0 },
+      })
+    ).status(),
+    422,
+  );
+  // Verify exactly one <h1>, skip-link, anchor navigation + browser back button, and Mode Lite <h1>
   await p.getByText("Kopi Arabika Ijen").waitFor();
+  assert.equal(await p.locator("h1").count(), 1);
+  assert.equal(await p.locator("a.skip-link").count(), 1);
+  await p.getByRole("link", { name: "Lihat produk hari ini" }).click();
+  assert.ok(p.url().endsWith("#katalog"));
+  await p.goBack();
+  assert.ok(!p.url().endsWith("#katalog"));
+  await click("Lite");
+  assert.equal(await p.locator("h1").count(), 1);
+  await click("Lite aktif");
+  // Verify visible buttons meet >= 44px touch target height on mobile
+  await p.setViewportSize({ width: 375, height: 812 });
+  const undersized = await p.evaluate(() =>
+    Array.from(document.querySelectorAll("button"))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.height < 44;
+      })
+      .map((el) => [
+        el.textContent?.trim(),
+        Math.round(el.getBoundingClientRect().height),
+      ]),
+  );
+  assert.deepEqual(undersized, []);
+  await p.setViewportSize({ width: 1300, height: 880 });
   await p.screenshot({ path: ".local/desktop.png" });
   await p.setViewportSize({ width: 375, height: 812 });
   await p.screenshot({ path: ".local/mobile.png" });
@@ -424,6 +493,17 @@ try {
   const csvRes = await ctx.request.get(api + "merchant/ledger.csv");
   assert.equal(csvRes.status(), 200);
   assert.ok((await csvRes.text()).includes("Waktu WIB"));
+  assert.equal(
+    (await other.request.get(api + "merchant/ledger.csv")).status(),
+    403,
+  );
+  // Verify single <h1> in Kasir, Pesanan, and Akun tabs
+  for (const tab of ["Kasir", "Pesanan", "Akun"]) {
+    await click(tab);
+    assert.equal(await p.locator("h1").count(), 1, "Expected 1 h1 on " + tab);
+  }
+  await p.reload();
+  await p.getByText("Kopi Arabika Ijen").waitFor();
   assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
   await other.close();
   assert.deepEqual(errors, []);
