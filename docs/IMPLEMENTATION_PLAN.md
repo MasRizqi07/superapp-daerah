@@ -78,7 +78,7 @@ Dokumen ini memetakan seluruh temuan dari Fase 0 Discovery ke backlog terurut be
 - **Dampak:** Inkonsistensi copy dan pelanggaran aturan Anti-Slop R-02 / R-15.
 - **Solusi:** Ganti CTA hero menjadi spesifik konteks produk (`"Lihat produk hari ini"`), hilangkan seluruh em dash di dokumentasi dan output skrip yang dikelola proyek, pastikan zero buzzword dan zero klaim tanpa bukti.
 - **Acceptance Criteria:** Pencarian karakter em dash di `apps/`, `packages/`, `scripts/`, `README.md`, dan `docs/` menghasilkan 0 kecocokan.
-- **Risiko:** Rendah (sudah dipastikan tidak ada test yang bergantung pada teks `"Jelajahi pasar"` atau karakter `—`).
+- **Risiko:** Rendah (sudah dipastikan tidak ada test yang bergantung pada teks `"Jelajahi pasar"` atau karakter em dash).
 
 ### P1-3: QA End-to-End Menyeluruh & Test Otomatis Tambahan
 - **Masalah:** Belum ada uji otomatis HTTP langsung untuk `GET /api/v1/audit` (akses tanpa login, akses role salah, owner vs operator) dan `POST /api/v1/webhooks/doku` (503 fail-closed, 401 signature salah, 200 idempotent, 409 mismatch) serta verifikasi lebar `360px` dan double-submit/refresh/back di browser nyata.
