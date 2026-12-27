@@ -29,6 +29,16 @@ try {
   p.on("pageerror", (e) => errors.push(e.message));
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   await p.goto(base);
+  const healthRes = await (
+    await ctx.request.get(base + "/api/v1/health")
+  ).json();
+  assert.equal(healthRes.migration, "010");
+  assert.equal(healthRes.providers.publicReleaseReady, false);
+  const webhookRes = await ctx.request.post(base + "/api/v1/webhooks/doku", {
+    data: {},
+  });
+  assert.equal(webhookRes.status(), 503);
+  assert.equal((await ctx.request.get(base + "/api/v1/audit")).status(), 403);
   await p.getByText("Kopi Arabika Ijen").waitFor();
   await p.screenshot({ path: ".local/desktop.png" });
   await p.setViewportSize({ width: 375, height: 812 });
@@ -228,6 +238,10 @@ try {
   await staff.getByLabel("Catatan peninjau").fill("Deskripsi sesuai pilot");
   await staff.getByText("Kirim keputusan").click();
   await staff.getByText("Belum ada pengajuan.").waitFor();
+  await staff.getByText("Status lingkungan & provider").waitFor();
+  await staff.getByText("Audit lintas toko (Operator)").click();
+  await staff.getByRole("button", { name: "Muat audit lintas toko" }).click();
+  await staff.getByText(/Keputusan peninjauan toko/).waitFor();
   p.on("dialog", (dialog) => dialog.accept());
   await Promise.all([p.waitForEvent("load"), click("Keluar")]);
   await click("Akun");
@@ -325,6 +339,29 @@ try {
   await p.getByText(/Resi simulasi NATIONAL/).waitFor();
   await p.getByText("Dompet escrow & pembukuan CSV").click();
   await p.getByText(/Rekonsiliasi lokal.*0 selisih/).waitFor();
+  await p.getByText(/Riwayat audit toko/).click();
+  await click("Muat riwayat audit");
+  await p.getByText(/Resi pengiriman dibuat/).waitFor();
+  assert.equal((await ctx.request.get(api + "audit?scope=all")).status(), 403);
+  assert.equal((await ctx.request.get(api + "audit?limit=51")).status(), 422);
+  assert.equal(
+    (await ctx.request.get(api + "audit?scope=store")).status(),
+    200,
+  );
+  assert.equal(
+    (await other.request.get(api + "audit?scope=all")).status(),
+    200,
+  );
+  assert.equal((await ctx.request.get(api + "audit?scope=all")).status(), 403);
+  assert.equal((await ctx.request.get(api + "audit?limit=51")).status(), 422);
+  assert.equal(
+    (await ctx.request.get(api + "audit?scope=store")).status(),
+    200,
+  );
+  assert.equal(
+    (await other.request.get(api + "audit?scope=all")).status(),
+    200,
+  );
   await buy("Pasar").click();
   await buy("Pesanan").click();
   await buyer.getByText(/Resi simulasi NATIONAL/).waitFor();

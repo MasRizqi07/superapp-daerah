@@ -204,7 +204,10 @@ for (const engine of [chromium, firefox, webkit]) {
     assert.ok(await button("Ajukan komplain").isDisabled());
     await page.getByLabel(/Catatan komplain/).fill("Kemasan rusak");
     await button("Ajukan komplain").click();
-    await page.getByText(/Dalam sengketa/).waitFor();
+    await page
+      .getByText(/Dalam sengketa/)
+      .first()
+      .waitFor();
     await button("Sengketa").click();
     await page.getByText(/Alasan komplain/).waitFor();
     if (engine === chromium) {

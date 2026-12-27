@@ -39,7 +39,7 @@ Invoke-RestMethod http://localhost:3211/api/v1/health
 
 Buka http://localhost:3211 menggunakan nama host ini untuk passkey. Hanya port web yang dipublikasikan ke loopback. Docker memakai PostgreSQL 17 di volume `pasarloka_data` yang terpisah dari PostgreSQL Windows. File lokal `docker-admin` dan `docker-password` dalam `.local` dibuat sekali. Pertahankan keduanya bersama volume dan jangan masukkan ke version control. Untuk berhenti tanpa membuang data gunakan `docker compose stop`. Jalankan `node scripts/docker.mjs` kembali setelah kode berubah.
 
-Migrasi `001`–`009` berjalan sebelum API dan worker. Outbox, inventaris, jurnal _double-entry_, _shift_ kasir, pencairan saldo, dan _immutable audit log_ tetap di PostgreSQL. Worker memproses notifikasi outbox, kedaluwarsa reservasi 15 menit, pencairan otomatis _escrow_ setelah 24 jam tanpa komplain, serta pembersihan sesi dan pendaftaran MFA kedaluwarsa setiap lima detik. Redis menyimpan tanda aktif worker dengan TTL 45 detik. Health check memeriksa versi migrasi `009` dan tanda aktif worker.
+Migrasi `001`–`010` berjalan sebelum API dan worker. Outbox, inventaris, jurnal _double-entry_, _shift_ kasir, pencairan saldo, _immutable audit log_, dan deduplikasi webhook provider (`provider_webhooks`) tetap di PostgreSQL. Worker memproses notifikasi outbox, kedaluwarsa reservasi 15 menit, pencairan otomatis _escrow_ setelah 24 jam tanpa komplain, serta pembersihan sesi dan pendaftaran MFA kedaluwarsa setiap lima detik. Redis menyimpan tanda aktif worker dengan TTL 45 detik. Health check memeriksa versi migrasi `010`, status provider, dan tanda aktif worker.
 
 Setelah build Docker berhasil, jalankan `node scripts/docker-test.mjs` untuk menguji image lokal di stack terpisah dengan port 3212 kosong. Skrip membuat proyek Compose acak, menjalankan pengujian Chrome E2E lengkap dengan autentikator WebAuthn virtual, lalu menghentikan dan membuang volume uji miliknya. Jangan menjalankan `compose.test.yaml` langsung pada proyek utama.
 
@@ -49,7 +49,8 @@ Setelah build Docker berhasil, jalankan `node scripts/docker-test.mjs` untuk men
 - **Struk Digital & PIN Serah Terima**: Setiap pesanan memiliki dialog **Struk** siap cetak (_thermal_ / browser print) dan salin teks ringkasan WhatsApp. Pesanan online berstatus `PAID` menghasilkan **6 digit PIN Serah Terima** bagi pembeli untuk diverifikasi oleh pemilik/kasir toko saat barang diserahkan.
 - **Operasional Kasir (POS) & Rekonsiliasi Shift**: Pemilik maupun staf kasir dapat membuka/menutup **Shift Laci Kasir** (modal kas awal vs uang fisik akhir shift untuk menghitung selisih otomatis), mencatat penjualan tunai dengan tombol nominal cepat, serta memverifikasi PIN pesanan online masuk.
 - **Manajemen Katalog, Escrow 24 Jam & Pembukuan CSV**: Pemilik toko dapat mengedit produk, mengatur hari Pre-Order, mengarsipkan/mengaktifkan SKU, memantau **Dana Tertahan (Escrow)** yang otomatis cair ke **Saldo Siap Cair (`SETTLED`)** setelah 24 jam diterima tanpa komplain, menarik saldo simulasi ke rekening toko, serta mengunduh jurnal _double-entry_ dalam format `.CSV` (`/api/v1/merchant/ledger.csv`).
-- **Akun Passkey & Panel Operator Daerah**: Menu **Akun** menyediakan pendaftaran/login passkey WebAuthn, unggah foto katalog WebP, pengajuan peninjauan toko beserta lampiran privat, grafik omzet tunai 7 hari WIB, serta panel khusus **Operator Pembina UMKM** untuk meninjau pengajuan toko, menengahi sengketa (`DISPUTED` → refund pembeli atau cair ke penjual), memantau GMV per kecamatan, dan memperpanjang masa izin OSS toko.
+- **Akun Passkey, Audit & Panel Operator Daerah**: Menu **Akun** menyediakan pendaftaran/login passkey WebAuthn, unggah foto katalog WebP, pengajuan peninjauan toko beserta lampiran privat, grafik omzet tunai 7 hari WIB, **Riwayat Audit Toko & Lintas Toko** (`GET /api/v1/audit`), serta panel khusus **Operator Pembina UMKM** untuk meninjau pengajuan toko, menengahi sengketa (`DISPUTED` → refund pembeli atau cair ke penjual), memantau GMV per kecamatan, status kesiapan lingkungan/provider, dan memperpanjang masa izin OSS toko.
+- **Persiapan Sandbox & Staging**: Endpoint webhook DOKU (`POST /api/v1/webhooks/doku`) menerapkan verifikasi tanda tangan HMAC-SHA256, jendela replay timestamp, cek nominal, deduplikasi `provider_webhooks`, dan _fail-closed_ (`503`) bila kredensial sandbox belum dikonfigurasi. Lihat [Runbook Integrasi Sandbox & Staging](docs/STAGING_AND_SANDBOX_RUNBOOK.md), [.env.staging.example](.env.staging.example), dan jalankan `pnpm preflight` untuk validasi kesiapan lingkungan.
 
 ## Katalog dan riwayat
 
@@ -99,6 +100,7 @@ Jalankan ketika port 3210 dan 4210 kosong:
 
 ```powershell
 pnpm format
+pnpm preflight
 pnpm lint
 pnpm check
 pnpm test

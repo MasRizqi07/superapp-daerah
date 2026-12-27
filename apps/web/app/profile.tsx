@@ -1,12 +1,20 @@
 "use client";
 import { useState } from "react";
-import { BarChart3, Gavel, KeyRound, ShieldCheck, Store } from "lucide-react";
+import {
+  BarChart3,
+  Gavel,
+  KeyRound,
+  Server,
+  ShieldCheck,
+  Store,
+} from "lucide-react";
 import {
   startRegistration,
   startAuthentication,
 } from "@simplewebauthn/browser";
 import { amount, type Account } from "./types";
 import { Regional } from "./regional";
+import { AuditPanel } from "./audit-panel";
 
 export function Profile({
   products,
@@ -588,6 +596,55 @@ export function Profile({
               )}
             </article>
           )}
+
+          <article>
+            <Server aria-hidden="true" />
+            <h2>Status lingkungan & provider</h2>
+            {a.providers ? (
+              <div className="district-grid">
+                <div className="subcard">
+                  <strong>Lingkungan</strong>
+                  <small className="block-meta">{a.providers.env}</small>
+                </div>
+                <div className="subcard">
+                  <strong>Pembayaran</strong>
+                  <small className="block-meta">
+                    {a.providers.dokuWebhookReady
+                      ? "DOKU Sandbox aktif"
+                      : "Simulasi lokal (webhook fail-closed 503)"}
+                  </small>
+                </div>
+                <div className="subcard">
+                  <strong>WhatsApp & ekspedisi</strong>
+                  <small className="block-meta">
+                    {a.providers.whatsappReady
+                      ? "WhatsApp Cloud"
+                      : "Outbox lokal"}{" "}
+                    ·{" "}
+                    {a.providers.shippingReady
+                      ? "Kurir sandbox"
+                      : "Resi simulasi lokal"}
+                  </small>
+                </div>
+                <div className="subcard">
+                  <strong>Rilis publik</strong>
+                  <small className="block-meta">
+                    {a.providers.publicReleaseReady
+                      ? "Siap"
+                      : "Belum siap (mode pilot)"}
+                  </small>
+                </div>
+              </div>
+            ) : (
+              <p>Status provider belum tersedia.</p>
+            )}
+            <AuditPanel
+              scope="all"
+              online={online}
+              title="Audit lintas toko (Operator)"
+              loadLabel="Muat audit lintas toko"
+            />
+          </article>
         </>
       )}
     </div>

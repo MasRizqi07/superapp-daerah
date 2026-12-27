@@ -9,17 +9,11 @@ import {
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Conflict, transaction, pool } from "./commerce";
+import { expectedOrigin as resolveOrigin, webauthnRpId } from "./config";
 import { digest, sessionHash } from "./merchant";
 import { recoveryUser, verifyFactor } from "./factors";
-const rpID = "localhost";
-const expectedOrigin =
-  process.env.PILOT_COMPOSE === "1"
-    ? process.env.PILOT_TEST === "1"
-      ? "http://localhost:3212"
-      : "http://localhost:3211"
-    : process.env.PILOT_PROTOTYPE === "1"
-      ? "http://localhost:3213"
-      : "http://localhost:3210";
+const rpID = webauthnRpId();
+const expectedOrigin = resolveOrigin();
 const purpose = z.enum(["register", "login", "recover"]);
 export async function options(
   cookie: string,

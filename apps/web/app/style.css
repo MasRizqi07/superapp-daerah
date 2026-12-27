@@ -695,6 +695,29 @@ dialog label input {
   gap: 12px;
   margin: 12px 0;
 }
+.audit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.audit-toolbar label {
+  flex: 1 1 210px;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.audit-toolbar select {
+  border: none;
+  background: none;
+  font: 600 14px Arial;
+  min-height: 44px;
+  color: var(--ink);
+  text-align: right;
+}
+.audit-row {
+  padding: 12px 0;
+}
 .btn-outline {
   border: 1px solid #13583e;
   color: #13583e;

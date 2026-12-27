@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Download, KeyRound, Wallet } from "lucide-react";
 import { amount, ORDER_LABELS, type Account, type StoreProduct } from "./types";
+import { AuditPanel } from "./audit-panel";
 
 export type { Account } from "./types";
 
@@ -663,6 +664,14 @@ export function Shop({
           ))}
         </details>
       )}
+
+      <AuditPanel
+        scope="store"
+        online={online}
+        title="Riwayat audit toko"
+        loadLabel="Muat riwayat audit"
+        initialItems={account.auditLogs}
+      />
 
       {message && <p role="status">{message}</p>}
     </article>
