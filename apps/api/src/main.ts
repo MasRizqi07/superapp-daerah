@@ -3,6 +3,7 @@ import { privateFile } from "../../../packages/modules/media";
 import {
   StreamableFile,
   Res,
+  Req,
   Controller,
   Get,
   Post,
@@ -60,11 +61,36 @@ import {
   regionalOverview,
 } from "../../../packages/modules/regional";
 import { catalogQuery, searchCatalog } from "../../../packages/modules/catalog";
+import { auditQuery, listAuditLogs } from "../../../packages/modules/audit";
+import {
+  apiBindHost,
+  apiBindPort,
+  cookieSecureFlag,
+  LATEST_MIGRATION,
+  providerReadiness,
+  redisConnectionUrl,
+} from "../../../packages/modules/config";
+import {
+  processDokuWebhook,
+  ProviderNotConfigured,
+  WebhookUnauthorized,
+} from "../../../packages/modules/providers";
 
-const redis =
-  process.env.PILOT_COMPOSE === "1"
-    ? createClient({ url: "redis://redis:6379", disableOfflineQueue: true })
-    : null;
+const redisUrl = redisConnectionUrl();
+const redis = redisUrl
+  ? createClient({ url: redisUrl, disableOfflineQueue: true })
+  : null;
+
+function sessionCookie(token: string) {
+  return (
+    cookieName +
+    "=" +
+    token +
+    "; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
+    (token ? 604800 : 0) +
+    (cookieSecureFlag() ? "; Secure" : "")
+  );
+}
 
 async function identity(cookie: string) {
   const actor = await current(cookie);
@@ -92,17 +118,75 @@ class Api {
   @Header("Cache-Control", "no-store")
   async health() {
     if (
-      !(await pool.query("SELECT 1 FROM pilot_migrations WHERE version='009'"))
-        .rowCount
+      !(
+        await pool.query("SELECT 1 FROM pilot_migrations WHERE version=$1", [
+          LATEST_MIGRATION,
+        ])
+      ).rowCount
     )
       throw new HttpException("Migrasi diperlukan", 503);
     if (redis && (!redis.isReady || !(await redis.get("pilot:dispatch"))))
       throw new HttpException("Worker belum siap", 503);
     return {
       status: "ok",
-      migration: "009",
+      migration: LATEST_MIGRATION,
       worker: redis ? "separate" : "inline",
+      providers: providerReadiness(),
     };
+  }
+
+  @Post("webhooks/doku")
+  @Header("Cache-Control", "no-store")
+  async dokuWebhook(
+    @Req()
+    req: {
+      headers: Record<string, string | string[] | undefined>;
+      rawBody?: Buffer | string;
+    },
+    @Body() body: unknown,
+  ) {
+    try {
+      checkRateLimit("webhook:doku", 120, 60_000);
+      const rawBody = Buffer.isBuffer(req.rawBody)
+        ? req.rawBody.toString("utf8")
+        : typeof req.rawBody === "string"
+          ? req.rawBody
+          : typeof body === "string"
+            ? body
+            : JSON.stringify(body ?? {});
+      return await processDokuWebhook({
+        headers: req.headers,
+        rawBody,
+        requestTarget: "/api/v1/webhooks/doku",
+      });
+    } catch (e) {
+      if (e instanceof ProviderNotConfigured)
+        throw new HttpException(e.message, 503);
+      if (e instanceof WebhookUnauthorized)
+        throw new HttpException(e.message, 401);
+      if (e instanceof TooManyRequests) throw new HttpException(e.message, 429);
+      if (e instanceof z.ZodError)
+        throw new HttpException("Payload webhook tidak valid", 422);
+      if (e instanceof Conflict) throw new HttpException(e.message, 409);
+      throw e;
+    }
+  }
+
+  @Get("audit")
+  @Header("Cache-Control", "private, no-store")
+  async audit(@Headers("cookie") cookie: string, @Query() raw: unknown) {
+    const actor = await identity(cookie);
+    try {
+      checkRateLimit("audit:" + actor.user_id, 60, 60_000);
+      const query = auditQuery.safeParse(raw);
+      if (!query.success)
+        throw new HttpException("Filter audit tidak valid", 422);
+      return await listAuditLogs(actor, query.data);
+    } catch (e) {
+      if (e instanceof TooManyRequests) throw new HttpException(e.message, 429);
+      if (e instanceof Conflict) throw new ForbiddenException(e.message);
+      throw e;
+    }
   }
 
   @Get("photos/:version")
@@ -216,14 +300,7 @@ class Api {
       if (step !== "finish")
         throw new HttpException("Tahap tidak dikenal", 404);
       const token = await finish(cookie, action, body);
-      response.header(
-        "Set-Cookie",
-        cookieName +
-          "=" +
-          token +
-          "; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
-          (token ? 604800 : 0),
-      );
+      response.header("Set-Cookie", sessionCookie(token));
       return { ok: true };
     });
   }
@@ -239,19 +316,13 @@ class Api {
       let actor = await current(cookie);
       if (!actor) {
         const token = await guest();
-        response.header(
-          "Set-Cookie",
-          cookieName +
-            "=" +
-            token +
-            "; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800",
-        );
+        response.header("Set-Cookie", sessionCookie(token));
         actor = await identity(cookieName + "=" + token);
       }
       actor.factorConfigured = factorConfigured;
       if (actor.operator) {
         const overview = await operatorOverview();
-        Object.assign(actor, overview);
+        Object.assign(actor, overview, { providers: providerReadiness() });
       }
       if (actor.role === "OWNER") {
         return { ...actor, ...(await summary(actor.store_id)) };
@@ -359,17 +430,25 @@ class App {}
 
 async function main() {
   const fastify = new FastifyAdapter({ bodyLimit: 2200000 });
-  fastify.getInstance().addHook("onSend", (_req, reply, payload, done) => {
+  const instance = fastify.getInstance();
+  instance.addHook("onSend", (_req, reply, payload, done) => {
     reply.header("X-Frame-Options", "DENY");
     reply.header("Referrer-Policy", "same-origin");
+    if (cookieSecureFlag()) {
+      reply.header(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+      );
+    }
     done(null, payload);
   });
-  const app = await NestFactory.create(App, fastify);
+  // Preserve exact raw JSON bytes for DOKU webhook HMAC-SHA256 verification.
+  const app = await NestFactory.create(App, fastify, { rawBody: true });
   if (redis) {
     redis.on("error", () => console.error("Redis belum tersedia"));
     await redis.connect();
   }
-  await app.listen(4210, redis ? "0.0.0.0" : "127.0.0.1");
+  await app.listen(apiBindPort(), apiBindHost());
   if (redis) return;
   async function tick() {
     try {

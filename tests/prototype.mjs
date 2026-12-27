@@ -16,7 +16,9 @@ try {
   const products = page.locator(".product");
   await page.goto("http://localhost:3213");
   const health = await (await page.request.get("/api/v1/health")).json();
-  assert.equal(health.migration, "009");
+  assert.equal(health.migration, "010");
+  assert.equal(health.providers.payment, "local_simulator");
+  assert.equal(health.providers.publicReleaseReady, false);
   await button("Produk berikutnya").waitFor();
   assert.equal(await products.count(), 24);
   const first = await products.locator("h3").allTextContents();
@@ -53,7 +55,7 @@ try {
   await page.getByText("Passkey hilang", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "PASS prototype 009, pagination, search, sort, cart, MFA controls",
+    "PASS prototype 010, pagination, search, sort, cart, MFA controls",
   );
 } finally {
   await browser.close();

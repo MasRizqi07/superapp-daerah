@@ -1,10 +1,11 @@
 import { runWorkerCycle, pool } from "../../../packages/modules/commerce";
+import { redisConnectionUrl } from "../../../packages/modules/config";
 import { createClient } from "redis";
 import { setTimeout as pause } from "node:timers/promises";
 
 async function main() {
   const redis = createClient({
-    url: "redis://redis:6379",
+    url: redisConnectionUrl() ?? "redis://redis:6379",
     disableOfflineQueue: true,
   });
   redis.on("error", () => console.error("Redis tidak tersedia"));

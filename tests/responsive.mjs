@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
 
 const base = "http://localhost:3210";
-const widths = [320, 375, 430, 480, 768, 1024, 1440];
+const widths = [320, 360, 375, 430, 480, 768, 1024, 1440];
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await engine.launch(
     engine === chromium ? { channel: "chrome" } : {},
@@ -204,7 +204,10 @@ for (const engine of [chromium, firefox, webkit]) {
     assert.ok(await button("Ajukan komplain").isDisabled());
     await page.getByLabel(/Catatan komplain/).fill("Kemasan rusak");
     await button("Ajukan komplain").click();
-    await page.getByText(/Dalam sengketa/).waitFor();
+    await page
+      .getByText(/Dalam sengketa/)
+      .first()
+      .waitFor();
     await button("Sengketa").click();
     await page.getByText(/Alasan komplain/).waitFor();
     if (engine === chromium) {

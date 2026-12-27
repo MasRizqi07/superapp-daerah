@@ -1,9 +1,12 @@
 import pg from "pg";
 import { readFileSync } from "node:fs";
+const mode = (process.env.PILOT_ENV ?? "local").trim().toLowerCase();
+if (!process.env.DATABASE_URL) throw Error("DATABASE_URL required");
+const dbHost = new URL(process.env.DATABASE_URL).hostname;
 if (
-  process.env.PILOT_LOCAL !== "1" ||
-  new URL(process.env.DATABASE_URL).hostname !==
-    (process.env.PILOT_COMPOSE === "1" ? "db" : "127.0.0.1")
+  mode === "local" &&
+  (process.env.PILOT_LOCAL !== "1" ||
+    dbHost !== (process.env.PILOT_COMPOSE === "1" ? "db" : "127.0.0.1"))
 )
   throw Error("Local database required");
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -24,6 +27,7 @@ try {
     "007",
     "008",
     "009",
+    "010",
   ]) {
     if (
       !(

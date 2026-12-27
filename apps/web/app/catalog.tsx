@@ -147,6 +147,7 @@ export function Catalog({
         <div className="chips">
           {["Semua", "Hasil bumi", "Camilan", "Minuman"].map((c) => (
             <button
+              type="button"
               key={c}
               aria-pressed={c === category}
               onClick={() => {
@@ -160,6 +161,7 @@ export function Catalog({
         </div>
         <div className="filter-controls">
           <button
+            type="button"
             className="stock-filter"
             aria-pressed={availableOnly}
             onClick={() => {
@@ -208,7 +210,9 @@ export function Catalog({
             <small role="status">
               {!loading && shown.length + " produk ditampilkan"}
             </small>
-            <button onClick={resetFilters}>Reset filter</button>
+            <button type="button" onClick={resetFilters}>
+              Reset filter
+            </button>
           </div>
         )}
       {page === null && (
@@ -239,7 +243,7 @@ export function Catalog({
                 <Pack id={p.id} />
               ) : (
                 <div className="newproduct">
-                  <Store size={52} />
+                  <Store size={52} aria-hidden="true" />
                 </div>
               ))}
             <div className="info">
@@ -282,6 +286,7 @@ export function Catalog({
       {!loading && (next || history.length > 0) && (
         <div className="row pagination wrap-row">
           <button
+            type="button"
             disabled={!history.length}
             onClick={() => {
               setHistory(history.slice(0, -1));
@@ -292,6 +297,7 @@ export function Catalog({
           </button>
           <span role="status">Halaman {history.length + 1}</span>
           <button
+            type="button"
             disabled={!next}
             onClick={() => {
               if (next) setHistory([...history, next]);
@@ -313,7 +319,7 @@ export function Catalog({
           {products.length ? (
             <>
               <p>Coba kata kunci lain atau tampilkan semua produk.</p>
-              <button className="primary" onClick={resetFilters}>
+              <button type="button" className="primary" onClick={resetFilters}>
                 Tampilkan semua
               </button>
             </>

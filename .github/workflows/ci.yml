@@ -28,6 +28,7 @@ jobs:
           echo 'PILOT_LOCAL=1' >> .env
           mkdir -p .local
           pnpm db
+          pnpm preflight
           pnpm lint
           pnpm check
           pnpm test

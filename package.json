@@ -1,7 +1,7 @@
 {
   "name": "superapp-daerah",
   "private": true,
-  "packageManager": "pnpm@12.8.1",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "docker": "node scripts/docker.mjs",
     "dev": "turbo dev",
@@ -16,6 +16,7 @@
     "e2e": "node --env-file=.env scripts/test.mjs --browser",
     "preview": "node scripts/preview.mjs",
     "prototype": "node --env-file=.env scripts/prototype.mjs",
+    "preflight": "node scripts/preflight.mjs",
     "lint": "eslint apps packages scripts tests && prettier --check apps packages scripts tests"
   },
   "devDependencies": {

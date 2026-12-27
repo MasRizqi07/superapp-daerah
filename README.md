@@ -1,34 +1,135 @@
-# PasarLoka — pilot lokal UMKM daerah
+# PasarLoka (`superapp-daerah`)
 
-PasarLoka dan Banyuwangi adalah nama dan wilayah contoh. Pakai data fiktif. Server dibatasi ke loopback, akun tamu terikat cookie 7 hari. Pendaftaran passkey opsional memungkinkan masuk kembali secara aman berbasis WebAuthn. Siapa pun yang memakai profil browser yang sama bisa membuka sesi itu. Tidak ada uang nyata yang dipindahkan.
+**Pilot lokal superapp perdagangan, kasir POS, escrow 24 jam, kurir lokal, dan pembinaan UMKM daerah** (wilayah contoh Banyuwangi, seluruh data fiktif).
 
-## Prototipe lokal untuk pengujian
+![Node 24.20.0](https://img.shields.io/badge/Node.js-24.20.0-13583e?style=flat-square)
+![pnpm 12.31.0](https://img.shields.io/badge/pnpm-12.31.0-13583e?style=flat-square)
+![Next.js 16.5](https://img.shields.io/badge/Next.js-16.5.2-153e31?style=flat-square)
+![NestJS 11](https://img.shields.io/badge/NestJS-11-153e31?style=flat-square)
+![PostgreSQL 17/18](https://img.shields.io/badge/PostgreSQL-17%2F18-465e52?style=flat-square)
+![Migrations 001-010](https://img.shields.io/badge/Migrations-001--010-993e19?style=flat-square)
+![Mode Pilot Lokal](https://img.shields.io/badge/Mode-Pilot%20Lokal-723715?style=flat-square)
 
-Gunakan Node 24.20.0, pnpm 12.8.1 dan PostgreSQL 18. Jalankan dari root di Windows dengan port 3213 dan 4210 kosong.
+[Tampilan Aplikasi](#tampilan-aplikasi) · [Peran & Fitur](#peran--kapabilitas) · [Arsitektur](#arsitektur-sistem) · [Struktur Monorepo](#struktur-monorepo) · [Quick Start](#quick-start) · [API](#ringkasan-api) · [Pengujian](#pengujian--hasil-terukur) · [Dokumentasi](#indeks-dokumentasi)
 
-```powershell
-fnm use 24.20.0
-pnpm install --frozen-lockfile
-pwsh -NoProfile -File scripts/local.ps1
-pnpm build
-pnpm prototype
+> [!IMPORTANT]
+> PasarLoka dijalankan pada mode **pilot lokal** (loopback, cookie 7 hari, data fiktif). Pembayaran QRIS/VA/DOKU, notifikasi WhatsApp, dan resi ekspedisi berjalan sebagai simulasi lokal tanpa pemindahan dana nyata (`publicReleaseReady: false`).
+
+---
+
+## Tampilan Aplikasi
+
+Seluruh tangkapan layar berikut diambil langsung dari aplikasi yang berjalan di stack Docker Compose (migrasi `010`, data demo tanpa informasi pribadi). Lihat uraian lengkap 10 layar desktop dan mobile di [Galeri Tampilan Aplikasi](docs/GALLERY.md).
+
+### 1. Pasar Utama & Mode Lite Hemat Kuota
+
+![PasarLoka Desktop 1440px](docs/screenshots/pasar-desktop.png)
+
+| Pasar Mobile (`375 px`) | Mode Lite Hemat Kuota (`375 px`) |
+| :---: | :---: |
+| ![Pasar Mobile 375px](docs/screenshots/pasar-mobile.png) | ![Mode Lite Mobile 375px](docs/screenshots/pasar-lite-mobile.png) |
+
+### 2. Keranjang Kurir Lokal, PIN Serah Terima & Struk Digital
+
+| Keranjang & Kurir Lokal (`1440 px`) | Struk Digital Siap Cetak (`1440 px`) |
+| :---: | :---: |
+| ![Keranjang dan Kurir](docs/screenshots/keranjang-kurir-desktop.png) | ![Dialog Struk](docs/screenshots/struk-desktop.png) |
+
+![Pesanan, PIN Serah Terima dan Simulasi DOKU](docs/screenshots/pesanan-desktop.png)
+
+### 3. Operasional Toko UMKM, Akun Passkey/MFA & Panel Operator Daerah
+
+| Kasir POS, Escrow & Audit Toko (`1440 px`) | Kasir Mobile (`375 px`) |
+| :---: | :---: |
+| ![Dashboard Kasir Pemilik Toko](docs/screenshots/kasir-owner-desktop.png) | ![Kasir Mobile 375px](docs/screenshots/kasir-mobile.png) |
+
+| Akun Passkey, Layanan Daerah & Grafik 7 Hari (`1440 px`) | Panel Operator Pembina UMKM (`1440 px`) |
+| :---: | :---: |
+| ![Akun Passkey MFA dan Layanan Daerah](docs/screenshots/akun-mfa-desktop.png) | ![Panel Operator Pembina UMKM](docs/screenshots/operator-desktop.png) |
+
+---
+
+## Peran & Kapabilitas
+
+| Peran | Kapabilitas Utama |
+| :--- | :--- |
+| **Pembeli Lokal** | Pencarian produk/toko/kecamatan (server-side pagination mulai 25 SKU), filter kategori/stok/pre-order (`1-30 hari`), Mode Lite hemat kuota, draf keranjang offline (IndexedDB/Dexie), checkout multi-toko dengan Ambil di toko atau Kurir Lokal (Rp8.000 sekecamatan / Rp14.000 antarkecamatan), simulasi QRIS/VA/DOKU, 6 digit PIN Serah Terima, struk siap cetak & salin teks WA tanpa PIN, komplain 24 jam, dan pengajuan layanan daerah (Jastip, hasil panen, kargo, kurir lokal, BUMDes, PJP). |
+| **Kasir Toko (`CASHIER`)** | Bergabung ke toko via nomor toko dan kode konfirmasi, membuka/menutup **Shift Laci Kasir** dengan perhitungan selisih otomatis, mencatat penjualan tunai POS (termasuk tombol nominal cepat `>= 44 px`), membuat resi simulasi (`LOCAL`/`NATIONAL`/`CARGO`), dan memverifikasi PIN serah terima pesanan online. |
+| **Pemilik Toko (`OWNER`)** | Semua kapabilitas kasir ditambah manajemen katalog (tambah/edit SKU, harga grosir bertingkat, pre-order, arsip SKU, penyesuaian stok idempoten, unggah foto katalog WebP), manajemen tim kasir (setujui/tolak/cabut akses), dompet escrow 24 jam & tarik saldo simulasi, rekonsiliasi jurnal lokal, ekspor buku besar `.CSV`, pengajuan peninjauan toko, grafik penjualan tunai 7 hari WIB, respon layanan daerah, dan **Riwayat Audit Toko**. |
+| **Operator Daerah (`operator`)** | Peninjauan pengajuan toko & lampiran privat, mediasi sengketa (`DISPUTED` -> refund pembeli atau rilis ke penjual), pantauan ekonomi/GMV UMKM per kecamatan, perpanjangan izin OSS toko, pemantauan **Status Lingkungan & Provider**, dan **Audit Lintas Toko** dengan aturan *separation of duties* (tidak dapat meninjau/memutus tokonya sendiri). |
+
+---
+
+## Arsitektur Sistem
+
+Lihat detail lengkap diagram sequence webhook DOKU, kontrol keamanan, dan daftar migrasi `001`-`010` di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+```mermaid
+flowchart LR
+  User["Pengguna (Browser / PWA)"] -->|"HTTP / WebAuthn"| Web["apps/web (Next.js 16 + Dexie Offline)"]
+  Web -->|"Rewrite /api/v1/*"| Api["apps/api (NestJS 11 + Fastify rawBody)"]
+  Doku["DOKU Sandbox Webhook"] -->|"HMAC-SHA256 /api/v1/webhooks/doku"| Api
+  Api --> Mod["packages/modules (commerce, merchant, identity, factors, audit, providers)"]
+  Mod --> Pg["PostgreSQL 17/18 (Migrasi 001-010, Ledger, Outbox, Audit)"]
+  Api -->|"Liveness Check"| Redis["Redis 7 (pilot:dispatch TTL 45s)"]
+  Worker["apps/api/src/worker.ts"] -->|"Outbox, Expiry 15m, Escrow 24h"| Pg
+  Worker -->|"Heartbeat 5s"| Redis
 ```
 
-Buka http://localhost:3213. Prototipe memakai database khusus dengan nama acak di `.local/prototype-db`, cookie `pilot_demo` dan kunci `.local/prototype-mfa-key`. Database bertahan setelah server berhenti. API memakai port yang sama dengan pilot Windows sehingga keduanya perlu dijalankan bergantian. Pilih host localhost untuk passkey. Akun, izin, produk dan seluruh nominal hanya untuk pengujian.
+### Siklus Pesanan & Escrow 24 Jam
 
-- **Katalog.** Ada 20 tambahan produk bertanda Contoh panen untuk mencoba halaman berikutnya. Mulai 25 produk, pasar menggunakan `GET /api/v1/catalog/search`. Pilihan `q`, `category`, `stock`, `timing`, `sort`, `after` dan `limit` berlaku di server. Halaman berisi 24 barang secara default, maksimal 50. Jika pencarian gagal, gunakan salinan perangkat. Sinkronisasi awal dan berkala tetap mengambil katalog lengkap untuk kasir dan draf offline. Urutan dapat berubah jika harga berubah antarhalaman.
-- **Akun.** Daftarkan passkey, pilih Hubungkan autentikator dan masukkan kunci secara manual ke aplikasi TOTP. Pakai enam digit, SHA-1 dan periode 30 detik. Simpan kode pemulihan terpisah. Untuk masuk, isi kode terkini sebelum memilih Masuk dengan passkey. Tunggu kode berikutnya bila kode sebelumnya sudah digunakan.
-- **Pemulihan.** Jika passkey hilang, gunakan kode pemulihan dan TOTP untuk mendaftarkan passkey pengganti. Buat kode pemulihan baru setelah masuk. Jika autentikator hilang, gunakan passkey dan kode pemulihan sebagai pengganti TOTP, lalu aktifkan kembali MFA. Kehilangan kedua faktor tanpa akses lain tidak dapat dipulihkan. Jangan jalankan API lama yang mengabaikan MFA terhadap database ini.
-- **Simulasi DOKU.** Buat pesanan, buka Pesanan dan pilih Simulasi DOKU dan WhatsApp. Uji pembayaran ditolak, lalu ulangi dengan Simulasi bayar. Penolakan tidak mengubah saldo. Pengembalian dan pencairan mengikuti status pesanan. Pemilik dapat memeriksa jumlah selisih jurnal di Kasir. Rekonsiliasi ini membandingkan transaksi, jurnal dan catatan simulator di database yang sama.
-- **WhatsApp.** Worker lokal memproses antrean perubahan status. Buka kembali riwayat untuk melihat pratinjau. Salin teks WA di struk hanya mengisi papan klip. Tidak ada pengiriman pesan atau koneksi ke WhatsApp.
-- **Ekspedisi.** Pesan barang dari toko yang dikelola akun lain, pilih kurir dan bayar dalam simulasi. Pemilik atau kasir memilih lokal, nasional atau kargo di pesanan masuk untuk membuat resi uji. Pilihan tersebut tidak mengubah ongkir lokal, cakupan alamat atau estimasi waktu. Penyerahan tetap memakai alur konfirmasi yang ada.
-- **Layanan daerah.** Gunakan profil browser terpisah untuk pemilik, pembeli dan operator. Daftarkan passkey masing-masing. Pemilik mengajukan toko di Akun. Untuk memberi akses operator khusus prototipe, jalankan `pnpm prototype operator ID_AKUN grant` di terminal lain. Gunakan `revoke` setelah pengujian. Operator menyetujui toko yang bukan miliknya. Pembeli membuka Akun, memilih toko dan mengajukan Jastip, hasil panen, kargo, kurir lokal, informasi agen PJP atau kerja sama BUMDes. Pemilik memuat ulang daftar untuk menerima atau menolak. Pembeli dapat membatalkan sebelum diterima dan mengonfirmasi selesai sesudahnya. Daftar menampilkan paling banyak 100 permintaan. Persetujuan internal tidak memberi status resmi agen atau badan usaha.
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING: Checkout online (reservasi 15 menit)
+  PENDING --> EXPIRED: Waktu bayar habis
+  PENDING --> CANCELLED: Pembeli batal
+  PENDING --> PAID: Bayar / Webhook SUCCESS (PIN 6 digit, dana HELD)
+  PAID --> REFUNDED: Refund sebelum serah terima
+  PAID --> DELIVERED: Verifikasi PIN / konfirmasi terima
+  DELIVERED --> SETTLED: Cair otomatis 24 jam tanpa komplain
+  DELIVERED --> DISPUTED: Komplain pembeli (<= 24 jam)
+  DISPUTED --> REFUNDED: Refund toko / mediasi operator
+  DISPUTED --> SETTLED: Mediasi operator ke penjual
+  [*] --> CASH: Penjualan tunai POS
+```
 
-Semua layanan di atas berjalan lokal. Belum ada kredensial penyedia, verifikasi webhook pihak ketiga, transfer, pemesanan angkutan, pengajuan izin resmi atau deployment publik. Gunakan data fiktif. Untuk backup, simpan kunci MFA dan database secara terpisah dengan kontrol akses. Kunci pilot Windows berada di `.local/mfa-key` dan Docker di `.local/docker-mfa`. Pertahankan kunci saat memulihkan database. Untuk API yang dijalankan langsung, sediakan `PILOT_MFA_KEY` berupa 32 byte acak dalam 64 karakter heksadesimal di proses API saja.
+---
 
-## Pilot Docker Desktop
+## Stack Teknologi
 
-Dari root proyek, gunakan Node 24.20.0 dan Docker Desktop dengan Linux containers.
+- **Frontend (`apps/web`)**: Next.js `16.5.2`, React `19`, TypeScript, Dexie (IndexedDB draf offline), PWA Service Worker, Lucide icons, CSS token sesuai [Design.md](Design.md) & [design_system.md](design_system.md).
+- **Backend (`apps/api`, `packages/modules`)**: NestJS `11`, Fastify adapter (`rawBody: true`), Zod `4`, `@simplewebauthn/server`, Sharp (WebP pipeline), Node.js `24.20.0`, pnpm `12.31.0`.
+- **Database & Worker (`packages/database`)**: PostgreSQL `17` (Docker) / `18` (Windows lokal), 10 migrasi SQL aditif (`001`-`010`), double-entry ledger, append-only audit triggers, Redis `7`.
+- **Quality & Testing**: Turborepo, ESLint, Prettier, Node Test Runner (`tsx`), Playwright (Chromium, Firefox, WebKit), GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+---
+
+## Struktur Monorepo
+
+```text
+superapp-daerah/
+├── apps/
+│   ├── api/                 # NestJS 11 + Fastify API server & background worker
+│   └── web/                 # Next.js 16 PWA (Pasar, Pesanan, Kasir, Akun, Audit)
+├── packages/
+│   ├── database/            # Migrasi SQL aditif 001.sql sampai 010.sql
+│   └── modules/             # Domain logic (commerce, merchant, identity, factors, audit, config, providers, review, regional, media)
+├── scripts/                 # db, preflight, preview, prototype, operator, restore, docker, docker-test, local.ps1
+├── tests/                   # Unit/DB invariants, browser E2E, cross-browser responsive, prototype, benchmark
+├── docs/                    # Architecture, Gallery + screenshots, Feature Matrix, Implementation Plan, Staging Runbook
+├── compose.yaml             # Stack Docker Compose (PostgreSQL 17, Redis 7, migrate, worker, api, web)
+├── Dockerfile               # Multi-stage build Node 24.20.0 + pnpm 12.31.0 (non-root user node)
+├── Design.md                # Identitas visual & arah desain PasarLoka
+└── design_system.md         # Token warna, spasi, kontras, dan standar komponen
+```
+
+---
+
+## Quick Start
+
+### Opsi 1: Pilot Docker Desktop (Rekomendasi)
+
+Prasyarat: Node `24.20.0`, pnpm `12.31.0`, dan Docker Desktop (Linux containers aktif).
 
 ```powershell
 fnm use 24.20.0
@@ -37,46 +138,15 @@ docker compose ps
 Invoke-RestMethod http://localhost:3211/api/v1/health
 ```
 
-Buka http://localhost:3211 menggunakan nama host ini untuk passkey. Hanya port web yang dipublikasikan ke loopback. Docker memakai PostgreSQL 17 di volume `pasarloka_data` yang terpisah dari PostgreSQL Windows. File lokal `docker-admin` dan `docker-password` dalam `.local` dibuat sekali. Pertahankan keduanya bersama volume dan jangan masukkan ke version control. Untuk berhenti tanpa membuang data gunakan `docker compose stop`. Jalankan `node scripts/docker.mjs` kembali setelah kode berubah.
+Buka `http://localhost:3211` (pakai host `localhost` agar WebAuthn passkey aktif). Secret lokal di `.local/docker-{admin,password,mfa}` dibuat otomatis sekali. Untuk berhenti tanpa menghapus volume data:
 
-Migrasi `001`–`009` berjalan sebelum API dan worker. Outbox, inventaris, jurnal _double-entry_, _shift_ kasir, pencairan saldo, dan _immutable audit log_ tetap di PostgreSQL. Worker memproses notifikasi outbox, kedaluwarsa reservasi 15 menit, pencairan otomatis _escrow_ setelah 24 jam tanpa komplain, serta pembersihan sesi dan pendaftaran MFA kedaluwarsa setiap lima detik. Redis menyimpan tanda aktif worker dengan TTL 45 detik. Health check memeriksa versi migrasi `009` dan tanda aktif worker.
+```powershell
+docker compose stop
+```
 
-Setelah build Docker berhasil, jalankan `node scripts/docker-test.mjs` untuk menguji image lokal di stack terpisah dengan port 3212 kosong. Skrip membuat proyek Compose acak, menjalankan pengujian Chrome E2E lengkap dengan autentikator WebAuthn virtual, lalu menghentikan dan membuang volume uji miliknya. Jangan menjalankan `compose.test.yaml` langsung pada proyek utama.
+### Opsi 2: Windows Lokal (Node 24 + PostgreSQL 18)
 
-## Fitur Utama Superapp Daerah
-
-- **Pasar & Logistik Kurir Lokal**: Mendukung pencarian produk/toko/kecamatan, harga grosir bertingkat, label **Pre-Order** (`PO 1–30 hari`), Mode Lite hemat kuota, serta pilihan **Ambil di toko (Gratis)** atau **Kurir Lokal Daerah** (tarif otomatis sekecamatan Rp8.000 / antarkecamatan Rp14.000) dengan simulasi pembayaran **QRIS Dinamis** atau **Virtual Account Daerah**.
-- **Struk Digital & PIN Serah Terima**: Setiap pesanan memiliki dialog **Struk** siap cetak (_thermal_ / browser print) dan salin teks ringkasan WhatsApp. Pesanan online berstatus `PAID` menghasilkan **6 digit PIN Serah Terima** bagi pembeli untuk diverifikasi oleh pemilik/kasir toko saat barang diserahkan.
-- **Operasional Kasir (POS) & Rekonsiliasi Shift**: Pemilik maupun staf kasir dapat membuka/menutup **Shift Laci Kasir** (modal kas awal vs uang fisik akhir shift untuk menghitung selisih otomatis), mencatat penjualan tunai dengan tombol nominal cepat, serta memverifikasi PIN pesanan online masuk.
-- **Manajemen Katalog, Escrow 24 Jam & Pembukuan CSV**: Pemilik toko dapat mengedit produk, mengatur hari Pre-Order, mengarsipkan/mengaktifkan SKU, memantau **Dana Tertahan (Escrow)** yang otomatis cair ke **Saldo Siap Cair (`SETTLED`)** setelah 24 jam diterima tanpa komplain, menarik saldo simulasi ke rekening toko, serta mengunduh jurnal _double-entry_ dalam format `.CSV` (`/api/v1/merchant/ledger.csv`).
-- **Akun Passkey & Panel Operator Daerah**: Menu **Akun** menyediakan pendaftaran/login passkey WebAuthn, unggah foto katalog WebP, pengajuan peninjauan toko beserta lampiran privat, grafik omzet tunai 7 hari WIB, serta panel khusus **Operator Pembina UMKM** untuk meninjau pengajuan toko, menengahi sengketa (`DISPUTED` → refund pembeli atau cair ke penjual), memantau GMV per kecamatan, dan memperpanjang masa izin OSS toko.
-
-## Katalog dan riwayat
-
-[Identitas PasarLoka](Design.md) dan [sistem desain](design_system.md) menjadi acuan untuk warna, tipografi, kontrol dan pengujian antarmuka.
-
-Filter waktu persiapan memisahkan pre-order dari produk biasa. Filter stok berlaku untuk keduanya. Toko memilih 1–30 hari atau tanpa pre-order. Pembeli mengirim `expectedPreorderDays` per barang saat checkout online. Server membandingkannya dengan produk yang dikunci dalam transaksi. Bila durasi berubah, periksa lagi keranjang sebelum mengirim ulang. Klien lama yang tidak mengirim nilai ini tetap memakai durasi saat transaksi.
-
-Migrasi `007` menyimpan durasi di `order_items.preorder_days`. Pesanan lama tetap bernilai NULL karena durasinya tidak diketahui. Penjualan tunai memakai 0. Perubahan produk berikutnya tidak mengubah riwayat, pesanan masuk atau struk. Bila perlu kembali ke versi aplikasi sebelumnya, pertahankan kolom ini agar riwayat tetap utuh.
-
-Pilih **Stok tersedia** atau urutkan harga eceran. Harga grosir berlaku sesuai jumlah di keranjang. Jika penyimpanan draf gagal, katalog tetap bisa dimuat selama terhubung. Kalau respons checkout terputus, periksa **Pesanan** dan coba ulang dengan data yang sama pada akun dan browser yang sama. Kunci percobaan ulang memakai sidik data permintaan tanpa menyimpan alamat atau tujuan pencairan sebagai nama kunci baru.
-
-Riwayat pembeli menampilkan 10 transaksi per halaman. Filter status diterapkan sebelum paginasi. `GET /api/v1/orders` tetap mengembalikan array hingga 50 transaksi secara default. Parameter opsional adalah `view` (`all`, `active`, `disputes`, `completed`), `limit` (1–50), dan `before` (UUID pesanan terakhir di halaman sebelumnya). Server memeriksa tenggat 24 jam saat menerima komplain. PIN tampil di pesanan lunas sampai serah terima dan tidak disertakan dalam struk.
-
-Antrean kasir memuat maksimal 25 pesanan lunas, dimulai dari yang paling lama. Form penutupan laci menyertakan `shiftId` agar pengiriman ulang tidak menutup shift berikutnya. Klien lama tanpa `shiftId` tetap menutup shift aktif.
-
-## Pemberian Peran Operator
-
-Operator lokal memeriksa UUID akun yang sudah memiliki passkey di menu **Akun**, lalu menjalankan:
-
-- Docker: `docker compose exec api node scripts/operator.mjs ID_AKUN grant` (gunakan `revoke` untuk mencabut).
-- Windows lokal: `node --env-file=.env scripts/operator.mjs ID_AKUN grant`.
-
-Operator tidak dapat meninjau pengajuan, memperpanjang izin, atau memutus sengketa pada tokonya sendiri (_separation of duties_).
-
-## Menjalankan pada Windows Lokal
-
-Pakai PowerShell 7, fnm dengan Node 24.20.0, pnpm 12.8.1, Chrome dan PostgreSQL 18 di Program Files. Jalankan dari direktori proyek.
+Prasyarat: Node `24.20.0` (`fnm`), pnpm `12.31.0`, Chrome, dan PostgreSQL 18 di `C:\Program Files\PostgreSQL\18\bin`.
 
 ```powershell
 fnm use 24.20.0
@@ -87,25 +157,119 @@ pnpm build
 pnpm preview
 ```
 
-Buka http://localhost:3210 untuk passkey. API berjalan di `127.0.0.1:4210`. Hentikan klaster PostgreSQL khusus proyek jika tidak dipakai lagi:
+Buka `http://localhost:3210` (API pada `127.0.0.1:4210`). Hentikan PostgreSQL lokal saat selesai:
 
 ```powershell
 & "C:\Program Files\PostgreSQL\18\bin\pg_ctl.exe" stop -D .local/data -m fast
 ```
 
-## Verifikasi Lengkap
+### Opsi 3: Prototipe Lokal (20+ Produk Contoh & Server Pagination)
 
-Jalankan ketika port 3210 dan 4210 kosong:
+Jalankan saat port `3213` dan `4210` kosong:
 
 ```powershell
-pnpm format
+fnm use 24.20.0
+pnpm install --frozen-lockfile
+pwsh -NoProfile -File scripts/local.ps1
+pnpm build
+pnpm prototype
+```
+
+Buka `http://localhost:3213`. Mode ini menambahkan 20 produk bertanda `Contoh panen` pada database khusus `.local/prototype-db`.
+
+---
+
+## Variabel Lingkungan
+
+- **Lokal:** lihat [.env.example](.env.example) (`DATABASE_URL`, `PILOT_LOCAL=1`, opsional `PILOT_MFA_KEY`, `APP_ORIGIN`, `WEBAUTHN_RP_ID`).
+- **Sandbox / Staging:** lihat [.env.staging.example](.env.staging.example) dan panduan [docs/STAGING_AND_SANDBOX_RUNBOOK.md](docs/STAGING_AND_SANDBOX_RUNBOOK.md).
+- Validasi kesiapan environment:
+  - `pnpm preflight` (mode lokal)
+  - `pnpm preflight -- --target=sandbox`
+  - `pnpm preflight -- --target=staging` (fail-closed)
+
+---
+
+## Ringkasan API
+
+Seluruh endpoint berada di bawah prefix `/api/v1/` (detail status & verifikasi tiap endpoint ada di [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md)):
+
+| Method & Path | Akses | Fungsi |
+| :--- | :--- | :--- |
+| `GET /api/v1/health` | Publik | Status DB, versi migrasi `010`, liveness worker, dan kesiapan provider |
+| `GET /api/v1/catalog` & `/catalog/search` | Publik | Katalog penuh (sync offline) dan pencarian server-side terpaginasi |
+| `GET /api/v1/photos/:version` | Publik | Foto produk WebP immutable |
+| `POST /api/v1/session` | Publik / Cookie | Membuat sesi tamu atau memuat ringkasan akun sesuai role |
+| `POST /api/v1/identity/:step/:action` | Cookie sesi | WebAuthn passkey (`register`, `login`, `recover`, `logout`) |
+| `POST /api/v1/factors` | Passkey aktif | Aktivasi & rotasi TOTP MFA + kode pemulihan |
+| `POST /api/v1/checkout` | Cookie sesi | Checkout online / POS atomik dengan `Idempotency-Key` |
+| `GET /api/v1/orders` & `POST /orders/:id/:action` | Sesuai role | Riwayat pesanan, bayar/tolak/batal, resi, PIN serah terima, komplain, refund, rilis escrow |
+| `POST /api/v1/merchant` & `GET /merchant/ledger.csv` | `OWNER` / `CASHIER` | Toko, produk, stok, kasir, shift laci, tarik saldo, dan ekspor pembukuan CSV |
+| `GET /api/v1/audit` | `OWNER` / `operator` | Riwayat audit toko (`scope=store`) dan lintas toko (`scope=all`) |
+| `POST /api/v1/account` & `GET /attachments/:id` | Passkey / Operator | Profil, foto produk, pengajuan/keputusan review toko, perpanjang izin OSS |
+| `GET` & `POST /api/v1/regional` | Passkey aktif | Layanan daerah (Jastip, hasil panen, kurir, kargo, BUMDes, PJP) |
+| `POST /api/v1/webhooks/doku` | HMAC-SHA256 | Webhook pembayaran DOKU fail-closed (`503` jika belum dikonfigurasi) |
+
+---
+
+## Akun Demo & Peran Operator
+
+Tidak ada akun statis atau kredensial sensitif di dalam repository. Pengunjung otomatis menerima sesi tamu 7 hari, dapat membuka toko contoh di tab **Kasir**, dan dapat mendaftarkan passkey WebAuthn + TOTP MFA di tab **Akun**.
+
+Untuk memberikan atau mencabut peran **Operator Daerah** pada UUID akun yang sudah memiliki passkey:
+
+- **Docker:** `docker compose exec api node scripts/operator.mjs ID_AKUN grant` (`revoke` untuk mencabut)
+- **Windows lokal:** `node --env-file=.env scripts/operator.mjs ID_AKUN grant`
+- **Prototipe:** `pnpm prototype operator ID_AKUN grant`
+
+---
+
+## Pengujian & Hasil Terukur
+
+Jalankan rangkaian lengkap ketika port `3210` dan `4210` kosong (dan PostgreSQL lokal aktif):
+
+```powershell
+pnpm preflight
 pnpm lint
 pnpm check
 pnpm test
+pnpm restore:test
 pnpm build
 pnpm e2e
+pnpm exec playwright install firefox webkit
+pnpm e2e:responsive
 pnpm bench
-pnpm restore:test
+node scripts/docker-test.mjs
 ```
 
-Untuk regresi lintas browser, siapkan Chrome dan binary uji Playwright (`pnpm exec playwright install firefox webkit` sekali per versi), lalu jalankan `pnpm e2e:responsive` setelah build. Pengujian menggunakan database sementara dan mengukur lebar 320, 375, 430, 480, 768, 1024, dan 1440 piksel. Uji Chrome utama tetap diperlukan untuk draf offline dan passkey virtual.
+<details>
+<summary>Ringkasan hasil verifikasi terbaru (branch feat/overhaul-finishing)</summary>
+
+- **Unit & DB Integration (`pnpm restore:test`):** 15/15 PASS termasuk konkurensi 1000 percobaan stok, 20 pencairan saldo paralel, verifikasi HMAC webhook DOKU, batas RBAC audit log, serta verifikasi `pg_dump`/`pg_restore` 32 tabel (MD5 parity identik).
+- **E2E Browser (`pnpm e2e` & `node scripts/docker-test.mjs`):** PASS penuh dengan 0 `pageerror`/console error, mencakup unauthenticated `403`, validasi `422`, skip-link, single `<h1>`, target sentuh `>= 44 px`, offline draft, WebAuthn virtual authenticator, TOTP MFA + recovery, resi nasional, rekonsiliasi 0 selisih, dan audit log toko/operator.
+- **Responsif Lintas Browser (`pnpm e2e:responsive`):** PASS pada Chromium, Firefox, dan WebKit di 8 lebar layar (`320, 360, 375, 430, 480, 768, 1024, 1440 px`) dengan 0 horizontal overflow.
+- **Load Benchmark (`pnpm bench`):** 1000 permintaan katalog pada konkurensi 20 (`0` gagal, `464,6 req/s`, `p50=36,7 ms`, `p95=67,5 ms`); 100 checkout paralel memperebutkan 32 stok (`32 accepted`, `68 stockConflicts` dalam `265,5 ms`).
+- **Keamanan & Audit (`pnpm audit`):** `0` kerentanan (`pnpm@12.31.0`), secret scan bersih.
+
+</details>
+
+---
+
+## Indeks Dokumentasi
+
+| Dokumen | Isi |
+| :--- | :--- |
+| [docs/GALLERY.md](docs/GALLERY.md) | Galeri lengkap 10 tangkapan layar aplikasi berjalan (desktop `1440 px` dan mobile `375 px`) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Topologi runtime, state machine escrow 24 jam, sequence webhook DOKU, keamanan, dan migrasi `001`-`010` |
+| [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) | Matriks status dan bukti verifikasi setiap endpoint, halaman, form, dan komponen |
+| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Rencana finishing dan overhaul P0/P1/P2 beserta acceptance criteria |
+| [docs/STAGING_AND_SANDBOX_RUNBOOK.md](docs/STAGING_AND_SANDBOX_RUNBOOK.md) | Runbook integrasi DOKU Sandbox, WhatsApp Cloud API, staging HTTPS, dan matriks GO/NO-GO |
+| [Design.md](Design.md) & [design_system.md](design_system.md) | Identitas visual Blambangan, token warna WCAG AA, tipografi, spasi, dan pedoman pengujian UI |
+
+---
+
+## Keterbatasan
+
+- Seluruh transaksi pembayaran, pratinjau WhatsApp, dan resi ekspedisi berjalan sebagai simulasi lokal; tidak ada transfer uang atau pemesanan kurir sungguhan.
+- Status `publicReleaseReady` pada `/api/v1/health` bernilai `false` sampai kredensial sandbox/staging resmi, domain HTTPS, uji passkey perangkat fisik, dan review kepatuhan PJP/PMSE selesai diverifikasi sesuai [docs/STAGING_AND_SANDBOX_RUNBOOK.md](docs/STAGING_AND_SANDBOX_RUNBOOK.md).
+- Gunakan data fiktif tanpa informasi pribadi selama pengujian pilot lokal.

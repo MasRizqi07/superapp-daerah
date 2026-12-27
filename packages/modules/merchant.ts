@@ -478,15 +478,29 @@ export async function manage(user: string, key: string, body: unknown) {
       return { id: key, amount: data.amount };
     }
 
-    if (
-      (
-        await db.query(
-          "SELECT 1 FROM stock_adjustments WHERE id=$1 AND user_id=$2",
-          [key, user],
-        )
-      ).rowCount
-    )
+    const prevAdj = (
+      await db.query<{
+        product_id: number;
+        user_id: string;
+        delta: number;
+        reason: string;
+      }>(
+        "SELECT product_id,user_id,delta,reason FROM stock_adjustments WHERE id=$1",
+        [key],
+      )
+    ).rows[0];
+    if (prevAdj) {
+      if (
+        prevAdj.user_id !== user ||
+        prevAdj.product_id !== data.product ||
+        prevAdj.delta !== data.delta ||
+        prevAdj.reason !== data.reason
+      )
+        throw new Conflict(
+          "Kunci penyesuaian stok sudah dipakai untuk permintaan berbeda",
+        );
       return { id: key };
+    }
     const result = await db.query(
       "UPDATE inventory i SET on_hand=on_hand+$1 FROM products p WHERE i.product_id=p.id AND p.store_id=$2 AND p.id=$3 AND on_hand+$1>=allocated+reserved",
       [data.delta, member.store_id, data.product],
@@ -645,11 +659,23 @@ export async function summary(store: number) {
     )
   ).rows;
 
+  const auditLogs = (
+    await pool.query(
+      `SELECT id::text,action,target,detail,created_at
+       FROM audit_logs
+       WHERE store_id=$1
+       ORDER BY id DESC
+       LIMIT 10`,
+      [store],
+    )
+  ).rows;
+
   return {
     review,
     sales,
     staff,
     storeProducts,
+    auditLogs,
     ...register,
     wallet: {
       reconciliation,

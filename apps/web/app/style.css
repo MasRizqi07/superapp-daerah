@@ -269,6 +269,25 @@ p {
   margin-top: 20px;
   padding: 0 20px;
 }
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 20;
+  background: var(--leaf);
+  color: var(--surface);
+  padding: 0 16px;
+  min-height: 44px;
+  border-radius: 12px;
+}
+.skip-link:focus-visible {
+  left: 12px;
+}
+.page-title {
+  font: bold clamp(24px, 3vw, 32px) / 1.15 Georgia;
+  letter-spacing: -0.8px;
+  margin: 0 0 10px;
+}
 h1 {
   font: bold clamp(34px, 3.6vw, 51px)/1.04 Georgia;
   letter-spacing: -1.9px;
@@ -358,6 +377,7 @@ article {
 }
 .info strong {
   font-size: 18px;
+  font-variant-numeric: tabular-nums;
 }
 .counter button {
   background: var(--sage);
@@ -695,6 +715,29 @@ dialog label input {
   gap: 12px;
   margin: 12px 0;
 }
+.audit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.audit-toolbar label {
+  flex: 1 1 210px;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.audit-toolbar select {
+  border: none;
+  background: none;
+  font: 600 14px Arial;
+  min-height: 44px;
+  color: var(--ink);
+  text-align: right;
+}
+.audit-row {
+  padding: 12px 0;
+}
 .btn-outline {
   border: 1px solid #13583e;
   color: #13583e;
@@ -712,7 +755,7 @@ dialog label input {
 }
 .checkout-opts label {
   justify-content: space-between;
-  min-height: 42px;
+  min-height: 44px;
 }
 .checkout-opts select,
 .checkout-opts input {
@@ -731,10 +774,10 @@ dialog label input {
   flex-wrap: wrap;
 }
 .quick-cash button {
-  border: 1px solid #d8dfd6;
-  min-height: 34px;
-  padding: 0 12px;
-  font-size: 12px;
+  border: 1px solid var(--edge);
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
 }
 .receipt-modal {
   width: min(420px, 94%);
@@ -780,6 +823,12 @@ dialog label input {
   padding-top: 10px;
   display: grid;
   gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.receipt-line strong,
+.sales strong,
+.district-grid strong {
+  font-variant-numeric: tabular-nums;
 }
 .receipt-note {
   font-size: 12px;
@@ -1105,5 +1154,15 @@ img.pack {
   }
   .hero small {
     font-size: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

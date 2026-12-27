@@ -1,12 +1,20 @@
 "use client";
 import { useState } from "react";
-import { BarChart3, Gavel, KeyRound, ShieldCheck, Store } from "lucide-react";
+import {
+  BarChart3,
+  Gavel,
+  KeyRound,
+  Server,
+  ShieldCheck,
+  Store,
+} from "lucide-react";
 import {
   startRegistration,
   startAuthentication,
 } from "@simplewebauthn/browser";
 import { amount, type Account } from "./types";
 import { Regional } from "./regional";
+import { AuditPanel } from "./audit-panel";
 
 export function Profile({
   products,
@@ -242,7 +250,7 @@ export function Profile({
       {message && <p role="status">{message}</p>}
       <div className="panels">
         <article>
-          <KeyRound />
+          <KeyRound aria-hidden="true" />
           <h2>{a.verified ? "Passkey aktif" : "Sesi tamu"}</h2>
           {a.verified ? (
             <>
@@ -253,6 +261,7 @@ export function Profile({
                   <h3>Verifikasi dua langkah {a.mfa ? "aktif" : ""}</h3>
                   {!a.mfa && !setup && (
                     <button
+                      type="button"
                       className="primary"
                       disabled={disabled}
                       onClick={() => factor("start")}
@@ -273,7 +282,11 @@ export function Profile({
                         terpisah. Sesi lain sudah ditutup.
                       </p>
                       <code>{backup}</code>
-                      <button disabled={disabled} onClick={() => setBackup("")}>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setBackup("")}
+                      >
                         Saya sudah menyimpan kode
                       </button>
                     </>
@@ -299,6 +312,7 @@ export function Profile({
                           </p>
                         )}
                         <button
+                          type="button"
                           className="primary"
                           disabled={disabled || !/^\d{6}$/.test(code)}
                           onClick={() => factor(a.mfa ? "rotate" : "activate")}
@@ -312,7 +326,11 @@ export function Profile({
                   )}
                 </section>
               )}
-              <button onClick={() => auth("logout")} disabled={disabled}>
+              <button
+                type="button"
+                onClick={() => auth("logout")}
+                disabled={disabled}
+              >
                 Keluar
               </button>
             </>
@@ -354,6 +372,7 @@ export function Profile({
                       />
                     </label>
                     <button
+                      type="button"
                       disabled={
                         disabled ||
                         !/^\d{6}$/.test(code) ||
@@ -368,13 +387,18 @@ export function Profile({
               )}
               <div className="actions">
                 <button
+                  type="button"
                   className="primary"
                   disabled={disabled}
                   onClick={() => auth("register")}
                 >
                   Daftarkan passkey
                 </button>
-                <button disabled={disabled} onClick={() => auth("login")}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => auth("login")}
+                >
                   Masuk dengan passkey
                 </button>
               </div>
@@ -387,7 +411,7 @@ export function Profile({
         )}
         {a.role === "OWNER" && (
           <article>
-            <Store />
+            <Store aria-hidden="true" />
             <h2>{a.name}</h2>
             <p>
               Peninjauan internal ·{" "}
@@ -456,7 +480,7 @@ export function Profile({
       {a.operator && (
         <>
           <article>
-            <ShieldCheck />
+            <ShieldCheck aria-hidden="true" />
             <h2>Antrean peninjauan toko</h2>
             <p>Periksa deskripsi toko. Keputusan hanya untuk pilot lokal.</p>
             {!a.queue?.length && <p>Belum ada pengajuan.</p>}
@@ -481,7 +505,7 @@ export function Profile({
           </article>
 
           <article>
-            <Gavel />
+            <Gavel aria-hidden="true" />
             <h2>Mediasi sengketa pesanan ({a.disputes?.length ?? 0})</h2>
             <p>
               Operator independen menengahi komplain antara pembeli dan toko
@@ -517,12 +541,14 @@ export function Profile({
                 </label>
                 <div className="actions">
                   <button
+                    type="button"
                     disabled={disabled || d.store_id === a.store_id}
                     onClick={() => mediateDispute(d.id, "refund")}
                   >
                     Kembalikan dana pembeli
                   </button>
                   <button
+                    type="button"
                     className="primary"
                     disabled={disabled || d.store_id === a.store_id}
                     onClick={() => mediateDispute(d.id, "release")}
@@ -536,7 +562,7 @@ export function Profile({
 
           {!!a.districts?.length && (
             <article>
-              <BarChart3 />
+              <BarChart3 aria-hidden="true" />
               <h2>Pantauan ekonomi UMKM per kecamatan</h2>
               <div className="district-grid">
                 {a.districts.map((d) => (
@@ -576,6 +602,7 @@ export function Profile({
                       </div>
                       {st.id !== a.store_id && (
                         <button
+                          type="button"
                           disabled={disabled}
                           onClick={() => renewLicense(st.id)}
                         >
@@ -588,6 +615,55 @@ export function Profile({
               )}
             </article>
           )}
+
+          <article>
+            <Server aria-hidden="true" />
+            <h2>Status lingkungan & provider</h2>
+            {a.providers ? (
+              <div className="district-grid">
+                <div className="subcard">
+                  <strong>Lingkungan</strong>
+                  <small className="block-meta">{a.providers.env}</small>
+                </div>
+                <div className="subcard">
+                  <strong>Pembayaran</strong>
+                  <small className="block-meta">
+                    {a.providers.dokuWebhookReady
+                      ? "DOKU Sandbox aktif"
+                      : "Simulasi lokal (webhook fail-closed 503)"}
+                  </small>
+                </div>
+                <div className="subcard">
+                  <strong>WhatsApp & ekspedisi</strong>
+                  <small className="block-meta">
+                    {a.providers.whatsappReady
+                      ? "WhatsApp Cloud"
+                      : "Outbox lokal"}{" "}
+                    ·{" "}
+                    {a.providers.shippingReady
+                      ? "Kurir sandbox"
+                      : "Resi simulasi lokal"}
+                  </small>
+                </div>
+                <div className="subcard">
+                  <strong>Rilis publik</strong>
+                  <small className="block-meta">
+                    {a.providers.publicReleaseReady
+                      ? "Siap"
+                      : "Belum siap (mode pilot)"}
+                  </small>
+                </div>
+              </div>
+            ) : (
+              <p>Status provider belum tersedia.</p>
+            )}
+            <AuditPanel
+              scope="all"
+              online={online}
+              title="Audit lintas toko (Operator)"
+              loadLabel="Muat audit lintas toko"
+            />
+          </article>
         </>
       )}
     </div>

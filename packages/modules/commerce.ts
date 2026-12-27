@@ -1,18 +1,17 @@
 import { randomInt } from "node:crypto";
 import { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { assertDatabasePolicy } from "./config";
 import { shippingFee } from "./delivery";
 
-if (
-  process.env.PILOT_LOCAL !== "1" ||
-  new URL(process.env.DATABASE_URL!).hostname !==
-    (process.env.PILOT_COMPOSE === "1" ? "db" : "127.0.0.1")
-)
-  throw Error("Local pilot only");
+assertDatabasePolicy(process.env.DATABASE_URL);
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: 12,
+});
+pool.on("error", () => {
+  console.error("Koneksi pool database terputus");
 });
 
 export class Conflict extends Error {}
@@ -317,207 +316,217 @@ export function change(
   user: string,
   rawMeta?: z.input<typeof actionMeta>,
 ) {
+  return transaction((db) => changeInTx(db, id, action, user, rawMeta));
+}
+
+export async function changeInTx(
+  db: PoolClient,
+  id: string,
+  action: z.infer<typeof actions> | "expire",
+  user: string,
+  rawMeta?: z.input<typeof actionMeta>,
+) {
   const meta = actionMeta.parse(rawMeta);
-  return transaction(async (db) => {
-    const order = (
-      await db.query(
-        `WITH locked AS MATERIALIZED (SELECT * FROM orders WHERE id=$1 FOR UPDATE)
-         SELECT *,
-          expires_at<=clock_timestamp() AS expired,
-          delivered_at IS NOT NULL AND delivered_at<=clock_timestamp()-interval '24 hours' AS settle_ready
-         FROM locked`,
-        [id],
-      )
-    ).rows[0];
-    if (!order) throw new Conflict("Pesanan tidak ditemukan");
-
-    const isSystem = user === "scheduler";
-    const isBuyer = order.user_id === user;
-    const memberRole: "OWNER" | "CASHIER" | undefined = isSystem
-      ? undefined
-      : (
-          await db.query(
-            "SELECT role FROM memberships WHERE store_id=$1 AND user_id=$2 FOR SHARE",
-            [order.store_id, user],
-          )
-        ).rows[0]?.role;
-    const isOperator =
-      !isSystem &&
-      Boolean(
-        (
-          await db.query("SELECT 1 FROM operators WHERE user_id=$1 FOR SHARE", [
-            user,
-          ])
-        ).rowCount,
-      );
-
-    if (action === "ship") {
-      if (
-        !memberRole ||
-        order.fulfillment !== "COURIER" ||
-        order.status !== "PAID" ||
-        !meta?.carrier
-      )
-        throw new Conflict("Pengiriman tidak tersedia untuk pesanan ini.");
-      const result = await db.query(
-        "INSERT INTO pilot_dispatch(order_id,carrier) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        [id, meta.carrier],
-      );
-      if (!result.rowCount) {
-        if (
-          !(
-            await db.query(
-              "SELECT 1 FROM pilot_dispatch WHERE order_id=$1 AND carrier=$2",
-              [id, meta.carrier],
-            )
-          ).rowCount
-        )
-          throw new Conflict("Pesanan sudah memakai kurir lain.");
-      } else {
-        await recordAudit(
-          db,
-          user,
-          order.store_id,
-          "order.ship",
-          id,
-          meta.carrier,
-        );
-        await emit(db, id, "SHIPPED");
-      }
-      return { id, status: order.status };
-    }
-    if (action === "decline") {
-      if (!isBuyer || order.status !== "PENDING" || order.expired)
-        throw new Conflict("Pembayaran tidak tersedia.");
-      const result = await db.query(
-        "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,'DECLINED',$2) ON CONFLICT DO NOTHING",
-        [id, order.total],
-      );
-      if (result.rowCount) await emit(db, id, "DECLINED");
-      return { id, status: order.status };
-    }
-    if (action === "expire") {
-      if (!isSystem) throw new Conflict("Pesanan tidak ditemukan");
-    } else if (
-      action === "pay" ||
-      action === "cancel" ||
-      action === "dispute"
-    ) {
-      if (!isBuyer) throw new Conflict("Pesanan tidak ditemukan");
-    } else if (action === "pickup") {
-      if (isBuyer) {
-        if (meta?.pin && order.pickup_code && meta.pin !== order.pickup_code)
-          throw new Conflict("Kode PIN serah terima tidak sesuai");
-      } else if (memberRole === "OWNER" || memberRole === "CASHIER") {
-        if (!meta?.pin || meta.pin !== order.pickup_code)
-          throw new Conflict("Masukkan 6 digit PIN serah terima dari pembeli");
-      } else {
-        throw new Conflict("Pesanan tidak ditemukan");
-      }
-    } else if (action === "refund") {
-      const operatorAllowed =
-        isOperator && order.status === "DISPUTED" && !isBuyer && !memberRole;
-      if (!isBuyer && memberRole !== "OWNER" && !operatorAllowed)
-        throw new Conflict("Pesanan tidak ditemukan");
-    } else if (action === "release") {
-      if (order.status === "DISPUTED") {
-        if (!isOperator || isBuyer || memberRole)
-          throw new Conflict(
-            "Sengketa hanya dapat diputuskan ke penjual oleh operator independen",
-          );
-      } else {
-        if (!isSystem && !isBuyer && memberRole !== "OWNER" && !isOperator)
-          throw new Conflict("Pesanan tidak ditemukan");
-      }
-    }
-
-    const [allowed, next] = transitions[action];
-    if (
-      (
-        await db.query("SELECT 1 FROM outbox WHERE order_id=$1 AND event=$2", [
-          id,
-          next,
-        ])
-      ).rowCount
-    )
-      return { id, status: order.status };
-
-    if (
-      !allowed.includes(order.status) ||
-      (action === "expire" && !order.expired) ||
-      (action === "pay" && order.expired)
-    )
-      throw new Conflict("Status berubah atau batas pembayaran berakhir");
-
-    if (
-      action === "release" &&
-      order.status === "DELIVERED" &&
-      !order.settle_ready
-    )
-      throw new Conflict("Masa tunggu komplain 24 jam belum berakhir");
-
-    if (action === "dispute" && order.settle_ready)
-      throw new Conflict("Masa komplain 24 jam sudah berakhir");
-
-    const rows = (
-      await db.query(
-        "SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id",
-        [id],
-      )
-    ).rows;
-    for (const { product_id: p, quantity: q } of rows) {
-      if (order.status === "PENDING")
-        await move(db, id, p, next, 0, -q, action === "pay" ? q : 0);
-      if (action === "pickup") await move(db, id, p, next, -q, 0, -q);
-      if (action === "refund" && order.status === "PAID")
-        await move(db, id, p, next, 0, 0, -q);
-    }
-    if (action === "pay")
-      await post(db, id, next, Number(order.total), "PJP_SIMULATED", "HELD");
-    if (action === "refund")
-      await post(db, id, next, Number(order.total), "HELD", "PJP_SIMULATED");
-    if (action === "release")
-      await post(db, id, next, Number(order.total), "HELD", "MERCHANT_SETTLED");
-
-    if (action === "pay" || action === "refund" || action === "release")
-      await db.query(
-        "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,$2,$3)",
-        [id, next, order.total],
-      );
-
-    const disputeReason =
-      action === "dispute"
-        ? meta?.reason || "Komplain diajukan pembeli"
-        : order.dispute_reason;
-    const resolutionNote =
-      action === "refund" ||
-      (action === "release" && order.status === "DISPUTED")
-        ? meta?.note || order.resolution_note
-        : order.resolution_note;
-
+  const order = (
     await db.query(
-      `UPDATE orders
-         SET status=$2,
-             delivered_at=CASE WHEN $2='DELIVERED' THEN COALESCE(delivered_at, clock_timestamp()) ELSE delivered_at END,
-             settled_at=CASE WHEN $2='SETTLED' THEN now() ELSE settled_at END,
-             dispute_reason=$3,
-             resolution_note=$4
-       WHERE id=$1`,
-      [id, next, disputeReason ?? null, resolutionNote ?? null],
+      `WITH locked AS MATERIALIZED (SELECT * FROM orders WHERE id=$1 FOR UPDATE)
+       SELECT *,
+        expires_at<=clock_timestamp() AS expired,
+        delivered_at IS NOT NULL AND delivered_at<=clock_timestamp()-interval '24 hours' AS settle_ready
+       FROM locked`,
+      [id],
+    )
+  ).rows[0];
+  if (!order) throw new Conflict("Pesanan tidak ditemukan");
+
+  const isProvider = user === "provider:doku";
+  const isSystem = user === "scheduler" || isProvider;
+  const isBuyer = !isSystem && order.user_id === user;
+  const memberRole: "OWNER" | "CASHIER" | undefined = isSystem
+    ? undefined
+    : (
+        await db.query(
+          "SELECT role FROM memberships WHERE store_id=$1 AND user_id=$2 FOR SHARE",
+          [order.store_id, user],
+        )
+      ).rows[0]?.role;
+  const isOperator =
+    !isSystem &&
+    Boolean(
+      (
+        await db.query("SELECT 1 FROM operators WHERE user_id=$1 FOR SHARE", [
+          user,
+        ])
+      ).rowCount,
     );
-    await emit(db, id, next);
-    if (!isSystem) {
+
+  if (action === "ship") {
+    if (
+      !memberRole ||
+      order.fulfillment !== "COURIER" ||
+      order.status !== "PAID" ||
+      !meta?.carrier
+    )
+      throw new Conflict("Pengiriman tidak tersedia untuk pesanan ini.");
+    const result = await db.query(
+      "INSERT INTO pilot_dispatch(order_id,carrier) VALUES($1,$2) ON CONFLICT DO NOTHING",
+      [id, meta.carrier],
+    );
+    if (!result.rowCount) {
+      if (
+        !(
+          await db.query(
+            "SELECT 1 FROM pilot_dispatch WHERE order_id=$1 AND carrier=$2",
+            [id, meta.carrier],
+          )
+        ).rowCount
+      )
+        throw new Conflict("Pesanan sudah memakai kurir lain.");
+    } else {
       await recordAudit(
         db,
         user,
         order.store_id,
-        "order." + action,
+        "order.ship",
         id,
-        resolutionNote || disputeReason || next,
+        meta.carrier,
       );
+      await emit(db, id, "SHIPPED");
     }
-    return { id, status: next };
-  });
+    return { id, status: order.status };
+  }
+  if (action === "decline") {
+    if (
+      (!isBuyer && !isProvider) ||
+      order.status !== "PENDING" ||
+      order.expired
+    )
+      throw new Conflict("Pembayaran tidak tersedia.");
+    const result = await db.query(
+      "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,'DECLINED',$2) ON CONFLICT DO NOTHING",
+      [id, order.total],
+    );
+    if (result.rowCount) await emit(db, id, "DECLINED");
+    return { id, status: order.status };
+  }
+  if (action === "expire") {
+    if (user !== "scheduler") throw new Conflict("Pesanan tidak ditemukan");
+  } else if (action === "pay") {
+    if (!isBuyer && !isProvider) throw new Conflict("Pesanan tidak ditemukan");
+  } else if (action === "cancel" || action === "dispute") {
+    if (!isBuyer) throw new Conflict("Pesanan tidak ditemukan");
+  } else if (action === "pickup") {
+    if (isBuyer) {
+      if (meta?.pin && order.pickup_code && meta.pin !== order.pickup_code)
+        throw new Conflict("Kode PIN serah terima tidak sesuai");
+    } else if (memberRole === "OWNER" || memberRole === "CASHIER") {
+      if (!meta?.pin || meta.pin !== order.pickup_code)
+        throw new Conflict("Masukkan 6 digit PIN serah terima dari pembeli");
+    } else {
+      throw new Conflict("Pesanan tidak ditemukan");
+    }
+  } else if (action === "refund") {
+    const operatorAllowed =
+      isOperator && order.status === "DISPUTED" && !isBuyer && !memberRole;
+    if (!isBuyer && memberRole !== "OWNER" && !operatorAllowed && !isProvider)
+      throw new Conflict("Pesanan tidak ditemukan");
+  } else if (action === "release") {
+    if (order.status === "DISPUTED") {
+      if (!isOperator || isBuyer || memberRole)
+        throw new Conflict(
+          "Sengketa hanya dapat diputuskan ke penjual oleh operator independen",
+        );
+    } else {
+      if (!isSystem && !isBuyer && memberRole !== "OWNER" && !isOperator)
+        throw new Conflict("Pesanan tidak ditemukan");
+    }
+  }
+
+  const [allowed, next] = transitions[action];
+  if (
+    (
+      await db.query("SELECT 1 FROM outbox WHERE order_id=$1 AND event=$2", [
+        id,
+        next,
+      ])
+    ).rowCount
+  )
+    return { id, status: order.status };
+
+  if (
+    !allowed.includes(order.status) ||
+    (action === "expire" && !order.expired) ||
+    (action === "pay" && order.expired)
+  )
+    throw new Conflict("Status berubah atau batas pembayaran berakhir");
+
+  if (
+    action === "release" &&
+    order.status === "DELIVERED" &&
+    !order.settle_ready
+  )
+    throw new Conflict("Masa tunggu komplain 24 jam belum berakhir");
+
+  if (action === "dispute" && order.settle_ready)
+    throw new Conflict("Masa komplain 24 jam sudah berakhir");
+
+  const rows = (
+    await db.query(
+      "SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id",
+      [id],
+    )
+  ).rows;
+  for (const { product_id: p, quantity: q } of rows) {
+    if (order.status === "PENDING")
+      await move(db, id, p, next, 0, -q, action === "pay" ? q : 0);
+    if (action === "pickup") await move(db, id, p, next, -q, 0, -q);
+    if (action === "refund" && order.status === "PAID")
+      await move(db, id, p, next, 0, 0, -q);
+  }
+  if (action === "pay")
+    await post(db, id, next, Number(order.total), "PJP_SIMULATED", "HELD");
+  if (action === "refund")
+    await post(db, id, next, Number(order.total), "HELD", "PJP_SIMULATED");
+  if (action === "release")
+    await post(db, id, next, Number(order.total), "HELD", "MERCHANT_SETTLED");
+
+  if (action === "pay" || action === "refund" || action === "release")
+    await db.query(
+      "INSERT INTO pilot_payments(order_id,event,amount) VALUES($1,$2,$3)",
+      [id, next, order.total],
+    );
+
+  const disputeReason =
+    action === "dispute"
+      ? meta?.reason || "Komplain diajukan pembeli"
+      : order.dispute_reason;
+  const resolutionNote =
+    action === "refund" || (action === "release" && order.status === "DISPUTED")
+      ? meta?.note || order.resolution_note
+      : order.resolution_note;
+
+  await db.query(
+    `UPDATE orders
+       SET status=$2,
+           delivered_at=CASE WHEN $2='DELIVERED' THEN COALESCE(delivered_at, clock_timestamp()) ELSE delivered_at END,
+           settled_at=CASE WHEN $2='SETTLED' THEN now() ELSE settled_at END,
+           dispute_reason=$3,
+           resolution_note=$4
+     WHERE id=$1`,
+    [id, next, disputeReason ?? null, resolutionNote ?? null],
+  );
+  await emit(db, id, next);
+  if (!isSystem) {
+    await recordAudit(
+      db,
+      user,
+      order.store_id,
+      "order." + action,
+      id,
+      resolutionNote || disputeReason || next,
+    );
+  }
+  return { id, status: next };
 }
 
 export async function dispatch() {

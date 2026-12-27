@@ -15,6 +15,14 @@ import { cookieName, digest } from "../packages/modules/merchant";
 import { catalogQuery, searchCatalog } from "../packages/modules/catalog";
 import { regionalAction, regionalOverview } from "../packages/modules/regional";
 import { operatorOverview } from "../packages/modules/review";
+import { auditQuery, listAuditLogs } from "../packages/modules/audit";
+import {
+  processDokuWebhook,
+  ProviderNotConfigured,
+  signDokuRequest,
+  verifyDokuSignature,
+  WebhookUnauthorized,
+} from "../packages/modules/providers";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -719,4 +727,328 @@ test("worker expires stale sessions and challenges without affecting active sess
     ).rowCount,
     0,
   );
+});
+
+test("stock adjustment replays must match original product, delta and reason", async () => {
+  const owner = randomUUID();
+  const key = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1)", [owner]);
+  const store = (
+    await manage(owner, randomUUID(), {
+      type: "store",
+      name: "Kios Stok",
+      district: "Glagah",
+    })
+  ).id;
+  const prod = (
+    await manage(owner, randomUUID(), {
+      type: "product",
+      name: "Gula Aren",
+      category: "Hasil bumi",
+      unit: "500 g",
+      price: 18000,
+      bulk: 16000,
+      min: 3,
+      stock: 10,
+    })
+  ).id;
+  const adjustData = {
+    type: "adjust" as const,
+    product: prod,
+    delta: 5,
+    reason: "Stok masuk pagi",
+  };
+  await manage(owner, key, adjustData);
+  await manage(owner, key, adjustData);
+  await assert.rejects(
+    manage(owner, key, { ...adjustData, delta: 9 }),
+    Conflict,
+  );
+  await assert.rejects(
+    manage(owner, key, { ...adjustData, reason: "Alasan berbeda" }),
+    Conflict,
+  );
+  const avail = (
+    await pool.query("SELECT on_hand FROM inventory WHERE product_id=$1", [
+      prod,
+    ])
+  ).rows[0].on_hand;
+  assert.equal(avail, 15);
+  assert.ok((await summary(store)).auditLogs.length >= 3);
+});
+
+test("DOKU webhook signature, fail-closed, idempotency, amount guard, and ledger balance", async () => {
+  const buyer = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1)", [buyer]);
+  const order = await submit(
+    randomUUID(),
+    { channel: "ONLINE", items: [{ id: 1, qty: 1 }], expected: 68000 },
+    buyer,
+  );
+
+  const prevId = process.env.DOKU_CLIENT_ID;
+  const prevSecret = process.env.DOKU_SECRET_KEY;
+  delete process.env.DOKU_CLIENT_ID;
+  delete process.env.DOKU_SECRET_KEY;
+  await assert.rejects(
+    processDokuWebhook({
+      headers: {},
+      rawBody: "{}",
+      requestTarget: "/api/v1/webhooks/doku",
+    }),
+    ProviderNotConfigured,
+  );
+
+  process.env.DOKU_CLIENT_ID = "BRN-TEST-001";
+  process.env.DOKU_SECRET_KEY = "SK-test-secret-key-for-unit-tests-only";
+  try {
+    const target = "/api/v1/webhooks/doku";
+    const ts = new Date().toISOString();
+    const rawBody = JSON.stringify({
+      order: { invoice_number: order.id, amount: 68000 },
+      transaction: { status: "SUCCESS" },
+    });
+    const reqId = "doku-req-" + randomUUID().slice(0, 12);
+    const signed = signDokuRequest({
+      clientId: process.env.DOKU_CLIENT_ID,
+      secretKey: process.env.DOKU_SECRET_KEY,
+      requestId: reqId,
+      requestTimestamp: ts,
+      requestTarget: target,
+      rawBody,
+    });
+    const headers = {
+      "client-id": process.env.DOKU_CLIENT_ID,
+      "request-id": reqId,
+      "request-timestamp": ts,
+      digest: signed.digest,
+      signature: signed.signature,
+    };
+
+    assert.throws(
+      () =>
+        verifyDokuSignature({
+          headers: { ...headers, signature: "HMACSHA256=invalid" },
+          rawBody,
+          requestTarget: target,
+          clientId: process.env.DOKU_CLIENT_ID!,
+          secretKey: process.env.DOKU_SECRET_KEY!,
+        }),
+      WebhookUnauthorized,
+    );
+    assert.throws(
+      () =>
+        verifyDokuSignature({
+          headers: {
+            ...headers,
+            "request-timestamp": new Date(
+              Date.now() - 10 * 60 * 1000,
+            ).toISOString(),
+          },
+          rawBody,
+          requestTarget: target,
+          clientId: process.env.DOKU_CLIENT_ID!,
+          secretKey: process.env.DOKU_SECRET_KEY!,
+        }),
+      WebhookUnauthorized,
+    );
+
+    const first = await processDokuWebhook({
+      headers,
+      rawBody,
+      requestTarget: target,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.idempotent, false);
+    assert.equal(first.status, "PAID");
+
+    const dup = await processDokuWebhook({
+      headers,
+      rawBody,
+      requestTarget: target,
+    });
+    assert.equal(dup.idempotent, true);
+
+    const conflictingBody = JSON.stringify({
+      order: { invoice_number: order.id, amount: 68000 },
+      transaction: { status: "REFUNDED" },
+    });
+    const conflictSig = signDokuRequest({
+      clientId: process.env.DOKU_CLIENT_ID,
+      secretKey: process.env.DOKU_SECRET_KEY,
+      requestId: reqId,
+      requestTimestamp: ts,
+      requestTarget: target,
+      rawBody: conflictingBody,
+    });
+    await assert.rejects(
+      processDokuWebhook({
+        headers: {
+          ...headers,
+          digest: conflictSig.digest,
+          signature: conflictSig.signature,
+        },
+        rawBody: conflictingBody,
+        requestTarget: target,
+      }),
+      Conflict,
+    );
+
+    const wrongAmountBody = JSON.stringify({
+      order: { invoice_number: order.id, amount: 99999 },
+      transaction: { status: "REFUNDED" },
+    });
+    const wrongReqId = "doku-wrong-" + randomUUID().slice(0, 10);
+    const wrongSig = signDokuRequest({
+      clientId: process.env.DOKU_CLIENT_ID,
+      secretKey: process.env.DOKU_SECRET_KEY,
+      requestId: wrongReqId,
+      requestTimestamp: ts,
+      requestTarget: target,
+      rawBody: wrongAmountBody,
+    });
+    await assert.rejects(
+      processDokuWebhook({
+        headers: {
+          "client-id": process.env.DOKU_CLIENT_ID,
+          "request-id": wrongReqId,
+          "request-timestamp": ts,
+          digest: wrongSig.digest,
+          signature: wrongSig.signature,
+        },
+        rawBody: wrongAmountBody,
+        requestTarget: target,
+      }),
+      Conflict,
+    );
+
+    const refundReqId = "doku-ref-" + randomUUID().slice(0, 12);
+    const refundSig = signDokuRequest({
+      clientId: process.env.DOKU_CLIENT_ID,
+      secretKey: process.env.DOKU_SECRET_KEY,
+      requestId: refundReqId,
+      requestTimestamp: ts,
+      requestTarget: target,
+      rawBody: conflictingBody,
+    });
+    const refunded = await processDokuWebhook({
+      headers: {
+        "client-id": process.env.DOKU_CLIENT_ID,
+        "request-id": refundReqId,
+        "request-timestamp": ts,
+        digest: refundSig.digest,
+        signature: refundSig.signature,
+      },
+      rawBody: conflictingBody,
+      requestTarget: target,
+    });
+    assert.equal(refunded.status, "REFUNDED");
+
+    const ledger = (
+      await pool.query(
+        "SELECT sum(l.amount)::int total, count(*)::int lines FROM ledger_lines l JOIN journal_entries j ON l.journal_id=j.id WHERE j.order_id=$1",
+        [order.id],
+      )
+    ).rows[0];
+    assert.deepEqual(ledger, { total: 0, lines: 4 });
+
+    const mismatch = (
+      await pool.query(
+        "SELECT mismatch FROM pilot_reconciliation WHERE id=$1",
+        [order.id],
+      )
+    ).rows[0].mismatch;
+    assert.equal(mismatch, false);
+  } finally {
+    if (prevId === undefined) delete process.env.DOKU_CLIENT_ID;
+    else process.env.DOKU_CLIENT_ID = prevId;
+    if (prevSecret === undefined) delete process.env.DOKU_SECRET_KEY;
+    else process.env.DOKU_SECRET_KEY = prevSecret;
+  }
+});
+
+test("audit logs enforce store owner and operator boundaries with pagination", async () => {
+  const ownerA = randomUUID();
+  const ownerB = randomUUID();
+  const guestUser = randomUUID();
+  const opUser = randomUUID();
+  await pool.query("INSERT INTO users(id) VALUES($1),($2),($3),($4)", [
+    ownerA,
+    ownerB,
+    guestUser,
+    opUser,
+  ]);
+  const storeA = (
+    await manage(ownerA, randomUUID(), {
+      type: "store",
+      name: "Toko Audit A",
+      district: "Rogojampi",
+    })
+  ).id;
+  const storeB = (
+    await manage(ownerB, randomUUID(), {
+      type: "store",
+      name: "Toko Audit B",
+      district: "Genteng",
+    })
+  ).id;
+  const prodA = (
+    await manage(ownerA, randomUUID(), {
+      type: "product",
+      name: "Teh Melati",
+      category: "Minuman",
+      unit: "kotak",
+      price: 15000,
+      bulk: 13000,
+      min: 3,
+      stock: 5,
+    })
+  ).id;
+  await manage(ownerA, randomUUID(), {
+    type: "adjust",
+    product: prodA,
+    delta: 2,
+    reason: "Tambah stok audit",
+  });
+
+  await assert.rejects(
+    listAuditLogs({ user_id: guestUser }, auditQuery.parse({})),
+    Conflict,
+  );
+  await assert.rejects(
+    listAuditLogs(
+      { user_id: ownerA, role: "OWNER", store_id: storeA },
+      auditQuery.parse({ scope: "all" }),
+    ),
+    Conflict,
+  );
+
+  const page1 = await listAuditLogs(
+    { user_id: ownerA, role: "OWNER", store_id: storeA },
+    auditQuery.parse({ limit: 2 }),
+  );
+  assert.equal(page1.items.length, 2);
+  assert.ok(page1.items.every((e) => e.store_id === storeA));
+  assert.ok(page1.next !== null);
+
+  const page2 = await listAuditLogs(
+    { user_id: ownerA, role: "OWNER", store_id: storeA },
+    auditQuery.parse({ limit: 2, before: page1.next! }),
+  );
+  assert.ok(page2.items.length >= 1);
+  assert.ok(page2.items.every((e) => e.store_id === storeA));
+
+  const invOnly = await listAuditLogs(
+    { user_id: ownerA, role: "OWNER", store_id: storeA },
+    auditQuery.parse({ prefix: "inventory." }),
+  );
+  assert.equal(invOnly.items.length, 1);
+  assert.equal(invOnly.items[0].action, "inventory.adjust");
+
+  const globalAudit = await listAuditLogs(
+    { user_id: opUser, operator: true },
+    auditQuery.parse({ scope: "all", limit: 50 }),
+  );
+  assert.ok(globalAudit.items.some((e) => e.store_id === storeA));
+  assert.ok(globalAudit.items.some((e) => e.store_id === storeB));
 });

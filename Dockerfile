@@ -1,6 +1,6 @@
 FROM node:24.20.0-bookworm-slim AS deps
 WORKDIR /app
-RUN npm install -g pnpm@12.8.1
+RUN npm install -g pnpm@12.31.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
@@ -14,7 +14,7 @@ COPY apps/web/public apps/web/public
 COPY apps/web/next.config.mjs apps/web/tsconfig.json apps/web/
 COPY packages/database packages/database
 COPY packages/modules packages/modules
-COPY scripts/db.mjs scripts/operator.mjs scripts/container.mjs scripts/
+COPY scripts/db.mjs scripts/operator.mjs scripts/container.mjs scripts/preflight.mjs scripts/
 RUN pnpm --filter api build && pnpm --filter web build
 FROM node:24.20.0-bookworm-slim AS runtime
 WORKDIR /app

@@ -143,6 +143,27 @@ export type DistrictStat = {
   disputed_count: number;
 };
 
+export type AuditEntry = {
+  id: string;
+  store_id?: number | null;
+  store_name?: string | null;
+  action: string;
+  target: string;
+  detail: string | null;
+  created_at: string;
+};
+
+export type ProviderStatus = {
+  env: "local" | "sandbox" | "staging";
+  payment: "doku_sandbox" | "local_simulator";
+  whatsapp: "whatsapp_cloud" | "local_outbox";
+  shipping: "carrier_sandbox" | "local_simulator";
+  dokuWebhookReady: boolean;
+  whatsappReady: boolean;
+  shippingReady: boolean;
+  publicReleaseReady: boolean;
+};
+
 export type LicensedStoreItem = {
   id: number;
   name: string;
@@ -158,6 +179,8 @@ export type Account = {
   display_name?: string;
   verified?: boolean;
   operator?: boolean;
+  providers?: ProviderStatus;
+  auditLogs?: AuditEntry[];
   sales?: { label: string; amount: string; receipts: number }[];
   review?: {
     attachment?: string;
@@ -217,4 +240,31 @@ export const ORDER_LABELS: Record<string, string> = {
   DISPUTED: "Dalam sengketa",
   REFUNDED: "Dana dikembalikan",
   EXPIRED: "Kedaluwarsa",
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  "order.pay": "Pembayaran pesanan",
+  "order.decline": "Pembayaran ditolak",
+  "order.cancel": "Pesanan dibatalkan",
+  "order.ship": "Resi pengiriman dibuat",
+  "order.pickup": "Serah terima pesanan",
+  "order.dispute": "Komplain pesanan diajukan",
+  "order.refund": "Pengembalian dana diproses",
+  "order.release": "Dana escrow dicairkan",
+  "shift.open": "Shift kasir dibuka",
+  "shift.close": "Shift kasir ditutup",
+  "product.create": "Produk baru ditambahkan",
+  "product.update": "Produk diperbarui",
+  "inventory.adjust": "Stok disesuaikan",
+  "wallet.payout": "Pencairan saldo toko",
+  "staff.approve": "Kasir disetujui",
+  "staff.deny": "Permintaan kasir ditolak",
+  "staff.revoke": "Akses kasir dicabut",
+  "store.create": "Toko didaftarkan",
+  "store.renew_license": "Izin OSS diperpanjang",
+  "review.submit": "Pengajuan peninjauan toko",
+  "review.decide": "Keputusan peninjauan toko",
+  "regional.create": "Permintaan layanan daerah",
+  "regional.update": "Status layanan daerah diubah",
+  "webhook.doku": "Webhook DOKU diproses",
 };
